@@ -1,0 +1,135 @@
+<!-- ============ UPLOAD & SETTINGS (included by Index.html) ============ -->
+<!-- ============================== UPLOAD & SETTINGS ============================== -->
+<template v-if="view === 'upload' && boot.isAdmin">
+  <div class="row">
+    <h1>Upload &amp; settings</h1>
+    <div class="controls">
+      <a v-if="boot.spreadsheetUrl" :href="boot.spreadsheetUrl" target="_blank" class="muted">Open data workbook</a>
+      <button class="ghost" @click="openSettings">Settings</button>
+    </div>
+  </div>
+
+  <div class="grid wide" style="align-items:start">
+    <!-- P&L upload -->
+    <div class="card" style="display:flex;flex-direction:column;gap:12px">
+      <h2>P&amp;L from R365</h2>
+      <p class="muted" style="margin:0">Monthly <i>Location Side by Side – Period</i> (detailed preferred) or <i>Trailing 12 Periods</i> (or <i>Trailing 12 Periods vs Prior</i>, for 24 months) for one location. Upload weekly for month to date, and again {{ rules.settleDays }} days after month end to settle the month.</p>
+      <div class="field"><label for="asof">Data runs through</label><input id="asof" type="date" v-model="pnl.asOf"></div>
+      <label class="drop" for="pnl-file">
+        <b>Choose a CSV</b><br><span class="muted">{{ pnl.fileName || 'The format is detected automatically' }}</span>
+        <input id="pnl-file" type="file" accept=".csv" @change="onPnlFile">
+      </label>
+      <div v-if="pnl.stage === 'reading'" class="muted"><span class="spin"></span>Reading the file…</div>
+      <div v-if="pnl.stage === 'error'" class="banner warn">{{ pnl.error }}</div>
+      <template v-if="pnl.preview && (pnl.stage === 'preview' || pnl.stage === 'saving')">
+        <div><span class="badge settled">{{ pnl.preview.formatLabel }}</span> <span class="badge spike">{{ pnl.preview.detailed ? 'Detailed' : 'Simplified' }}</span>
+          <span class="muted">{{ pnl.preview.dateRange }}</span></div>
+        <ul class="checks">
+          <li><b :class="pnl.preview.problems ? 'bad' : 'good'">{{ pnl.preview.problems ? '✕' : '✓' }}</b>
+            <span v-if="!pnl.preview.problems">Every total adds up.</span>
+            <span v-else>{{ pnl.preview.problems }} totals do not add up — this file cannot be saved.</span></li>
+          <li><b class="good">✓</b><span>{{ pnl.preview.months.length }} month × property combinations · {{ pnl.preview.summaryRows }} category lines<template v-if="pnl.preview.detailed"> · {{ pnl.preview.detailRows }} sub-accounts</template></span></li>
+          <li v-for="p in pnl.preview.properties.filter(x => x.isNew)" :key="p.code"><b class="good">+</b><span>New property: {{ p.name }} ({{ p.code }})</span></li>
+        </ul>
+        <div class="scroll"><table>
+          <thead><tr><th>Property</th><th style="text-align:left">Months</th></tr></thead>
+          <tbody><tr v-for="g in previewByProperty" :key="g.code"><td>{{ g.name }}</td>
+            <td style="text-align:left;white-space:normal"><span v-for="m in g.months" :key="m.period" :class="['badge', m.stage]" style="margin:2px">{{ monthLabel(m.period, true) }}</span></td></tr></tbody>
+        </table></div>
+        <div v-if="pnl.preview.replaces.length" class="banner info">
+          <b>Replaces {{ pnl.preview.replaces.length }} month{{ pnl.preview.replaces.length === 1 ? '' : 's' }} already on file.</b>
+          <div v-for="r in pnl.preview.replaces.filter(x => x.changeCount || x.stageBefore !== x.stageAfter)" :key="r.property + r.period" style="margin-top:4px">
+            {{ propertyName(r.property) }} {{ monthLabel(r.period) }}: {{ stageLabel(r.stageBefore) }} → {{ stageLabel(r.stageAfter) }}<template v-if="r.changeCount">,
+              {{ r.changeCount }} line{{ r.changeCount === 1 ? '' : 's' }} changed ({{ r.changes.slice(0, 3).map(c => c.name + ' ' + signed(c.after - c.before)).join(', ') }}{{ r.changeCount > 3 ? '…' : '' }})</template>
+            <b v-if="stageRank(r.stageAfter) < stageRank(r.stageBefore)" class="bad"> — older than what is on file</b>
+          </div>
+        </div>
+        <div v-if="pnl.preview.copies && pnl.preview.copies.length" class="banner warn">
+          <b>This file cannot be saved: its figures match another property to the dollar.</b>
+          <div v-for="c in pnl.preview.copies" :key="c.property + c.other">{{ propertyName(c.property) }}: {{ c.periods.length }} month{{ c.periods.length === 1 ? '' : 's' }} ({{ c.periods.map(p => monthLabel(p, true)).join(', ') }}) identical to {{ propertyName(c.other) }}.</div>
+          Check that the report was run for the right location in R365.
+        </div>
+        <div v-if="pnl.preview.missing.length" class="banner warn">
+          <b>Recurring lines with nothing posted:</b>
+          <span v-for="(m, i) in pnl.preview.missing" :key="m.property + m.key">{{ i ? '; ' : ' ' }}{{ propertyName(m.property) }} {{ m.key }} {{ m.name }}</span>.
+          The month is saved as {{ stageLabel(pnl.preview.months[pnl.preview.months.length - 1].stage).toLowerCase() }} and shows these as not posted yet.
+        </div>
+        <div class="controls">
+          <button @click="commitPnl" :disabled="pnl.stage === 'saving' || pnl.preview.problems > 0 || (pnl.preview.copies && pnl.preview.copies.length > 0)">{{ pnl.stage === 'saving' ? 'Saving…' : 'Save' }}</button>
+          <button class="ghost" @click="resetPnl" :disabled="pnl.stage === 'saving'">Cancel</button>
+        </div>
+      </template>
+    </div>
+
+    <!-- Budget upload -->
+    <div class="card" style="display:flex;flex-direction:column;gap:12px">
+      <h2>Budget</h2>
+      <p class="muted" style="margin:0">The annual budget template: upload its .xlsx, or enter the Google Sheet ID. The 12 MONTH tab and the daily JAN–DEC tabs are read.</p>
+      <div class="controls">
+        <button :class="budget.mode === 'xlsx' ? '' : 'ghost'" class="small" @click="budget.mode = 'xlsx'">Upload .xlsx</button>
+        <button :class="budget.mode === 'sheet' ? '' : 'ghost'" class="small" @click="budget.mode = 'sheet'">Google Sheet ID</button>
+      </div>
+      <label v-if="budget.mode === 'xlsx'" class="drop" for="budget-file">
+        <b>Choose the budget .xlsx</b><br><span class="muted">{{ budget.fileName || 'e.g. THE_BYGONE_Budget_v2026.xlsx' }}</span>
+        <input id="budget-file" type="file" accept=".xlsx" @change="onBudgetFile">
+      </label>
+      <div v-else class="controls">
+        <div class="field" style="flex:1"><label for="sheet-id">Google Sheet ID or link</label><input id="sheet-id" type="text" v-model="budget.sheetId" placeholder="1aBc…"></div>
+        <button @click="previewBudget" :disabled="!budget.sheetId || budget.stage === 'reading'">Read</button>
+      </div>
+      <div v-if="budget.stage === 'reading'" class="muted"><span class="spin"></span>Reading the budget{{ budget.mode === 'xlsx' ? ' (converting the .xlsx takes a few seconds)' : '' }}…</div>
+      <div v-if="budget.stage === 'error'" class="banner warn">{{ budget.error }}</div>
+      <template v-if="budget.preview && (budget.stage === 'preview' || budget.stage === 'saving')">
+        <div class="muted">{{ budget.preview.source }} · name cell “{{ budget.preview.nameCell }}” · {{ budget.preview.glRows }} GL rows · {{ budget.preview.dailyDays }} days of daily sales</div>
+        <ul class="checks">
+          <li v-for="c in budget.preview.checks" :key="c.label"><b :class="c.ok ? 'good' : 'bad'">{{ c.ok ? '✓' : '!' }}</b><span>{{ c.label }}. <span class="muted">{{ c.detail }}</span></span></li>
+        </ul>
+        <div class="controls">
+          <div class="field"><label for="bud-prop">Property</label>
+            <select id="bud-prop" v-model="budget.property">
+              <option value="" disabled>Choose…</option>
+              <option v-for="p in boot.properties" :key="p.code" :value="p.code">{{ p.name }}</option>
+            </select></div>
+          <div class="field"><label for="bud-year">Year</label><input id="bud-year" type="number" v-model.number="budget.year" style="width:100px"></div>
+        </div>
+        <div class="scroll"><table>
+          <thead><tr><th>Line</th><th>Annual</th><th>{{ monthLabel(budget.year + '-01', true) }}</th><th>{{ monthLabel(budget.year + '-12', true) }}</th></tr></thead>
+          <tbody>
+            <tr v-for="l in budget.preview.lines" :key="l.key"><td>{{ l.key }} <span class="muted">{{ l.label }}</span></td><td>{{ money(l.total) }}</td><td>{{ money(l.months[0]) }}</td><td>{{ money(l.months[11]) }}</td></tr>
+            <tr class="key"><td>Operating income</td><td>{{ money(budget.preview.operatingIncome.reduce((s, v) => s + v, 0)) }}</td><td>{{ money(budget.preview.operatingIncome[0]) }}</td><td>{{ money(budget.preview.operatingIncome[11]) }}</td></tr>
+          </tbody>
+        </table></div>
+        <div v-if="hasBudget(budget.property, budget.year)" class="banner info">This replaces the {{ budget.year }} budget on file for {{ propertyName(budget.property) }}.</div>
+        <div v-if="budget.year && String(boot.today || '') < budget.year + '-01-01'" class="banner info">Saved as a <b>draft</b>: it counts as approved from Jan 1, {{ budget.year }}. You can upload a new version at any time; it replaces this one.</div>
+        <div class="controls">
+          <button @click="commitBudget" :disabled="!budget.property || !budget.year || budget.stage === 'saving'">{{ budget.stage === 'saving' ? 'Saving…' : 'Save budget' }}</button>
+          <button class="ghost" @click="resetBudget">Cancel</button>
+        </div>
+      </template>
+    </div>
+  </div>
+
+  <div class="card flush">
+    <div class="head"><h2>On file</h2>
+      <span class="muted"><span class="badge settled">Settled</span> <span class="badge preliminary">Preliminary</span> <span class="badge mtd">Month to date</span> · select a month to remove it</span></div>
+    <div class="scroll">
+      <table style="min-width:900px">
+        <thead><tr><th>Property</th><th style="text-align:left">Budgets</th><th v-for="p in fileGridPeriods" :key="p">{{ monthLabel(p, true) }}</th></tr></thead>
+        <tbody>
+          <tr v-for="p in boot.properties" :key="p.code">
+            <td><b>{{ p.name }}</b> <span class="muted">{{ p.code }}</span></td>
+            <td style="text-align:left"><span v-for="b in budgetsFor(p.code)" :key="b.year" style="margin-right:6px;white-space:nowrap">
+              <button class="link small" @click="openReview(p.code, b.year)" :title="'Review the ' + b.year + ' budget'">{{ b.year }}</button><span v-if="b.status === 'draft'" class="muted"> draft</span>
+              <button class="link small" @click="removeBudget(p.code, b.year)" :aria-label="'Remove ' + b.year + ' budget'">×</button></span>
+              <span v-if="!budgetsFor(p.code).length" class="muted">none</span></td>
+            <td v-for="per in fileGridPeriods" :key="per" style="padding:4px">
+              <button v-if="monthStage(p.code, per)" :class="['chip', monthStage(p.code, per)]" style="width:100%;min-height:26px"
+                @click="removeMonth(p.code, per)" :title="stageLabel(monthStage(p.code, per)) + ' — select to remove'">{{ monthStage(p.code, per) === 'settled' ? '✓' : (monthStage(p.code, per) === 'mtd' ? 'MTD' : 'P') }}</button>
+              <div v-else class="chip">·</div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</template>

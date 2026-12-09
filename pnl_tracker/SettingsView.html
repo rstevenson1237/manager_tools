@@ -1,0 +1,48 @@
+<!-- ============================== SETTINGS (included by Index.html) ============================== -->
+<div class="overlay" v-if="settings.open" @click.self="settings.open = false">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="Settings">
+    <h2>Settings</h2>
+    <div v-if="settings.error" class="banner warn">{{ settings.error }}</div>
+    <template v-if="settings.draft">
+      <section>
+        <h3 style="margin:0 0 6px;font-size:14px">Viewers</h3>
+        <p class="muted" style="margin:0 0 6px">Accounts that can see every report, read-only. Administrators are the global admin list.</p>
+        <ul class="chip-list"><li v-for="e in settings.draft.viewers" :key="e">{{ e }}<button @click="settings.draft.viewers = settings.draft.viewers.filter(x => x !== e)" :aria-label="'Remove ' + e">×</button></li></ul>
+        <div class="controls" style="margin-top:6px"><input type="email" v-model="settings.newViewer" placeholder="name@company.com" style="flex:1" @keydown.enter.prevent="addViewer"><button class="ghost" @click="addViewer">Add</button></div>
+      </section>
+      <section>
+        <h3 style="margin:0 0 6px;font-size:14px">Properties</h3>
+        <table><thead><tr><th>Code</th><th style="text-align:left">Name</th><th>Show</th></tr></thead>
+          <tbody><tr v-for="p in settings.draft.properties" :key="p.code"><td>{{ p.code }}</td>
+            <td style="text-align:left"><input type="text" v-model="p.name" :aria-label="'Name for ' + p.code" style="width:100%"></td>
+            <td><input type="checkbox" v-model="p.active" :aria-label="'Show ' + p.code"></td></tr></tbody></table>
+      </section>
+      <section>
+        <h3 style="margin:0 0 6px;font-size:14px">Flag rule</h3>
+        <div class="grid">
+          <div class="field"><label for="r1">Over budget by at least ($)</label><input id="r1" type="number" v-model.number="settings.draft.rules.minDollar"></div>
+          <div class="field"><label for="r2">… and at least (% of budget)</label><input id="r2" type="number" step="1" v-model.number="settings.minPctWhole"></div>
+          <div class="field"><label for="r3">Sub-account call-out at least ($)</label><input id="r3" type="number" v-model.number="settings.draft.rules.driverMin"></div>
+          <div class="field"><label for="r4">Month to date: pts of sales over budget</label><input id="r4" type="number" step="0.1" v-model.number="settings.draft.rules.mtdPctPoints"></div>
+          <div class="field"><label for="r5">Days after month end to settle</label><input id="r5" type="number" v-model.number="settings.draft.rules.settleDays"></div>
+        </div>
+      </section>
+      <section>
+        <h3 style="margin:0 0 6px;font-size:14px">Inventory reviewers</h3>
+        <p class="muted" style="margin:0 0 6px">Can upload inventory counts for the regional check (typically the regional manager). A reviewer who is not also a viewer sees the Inventory tab only, without P&amp;L figures.</p>
+        <ul class="chip-list"><li v-for="e in settings.draft.inventory.reviewers" :key="e">{{ e }}<button @click="settings.draft.inventory.reviewers = settings.draft.inventory.reviewers.filter(x => x !== e)" :aria-label="'Remove ' + e">×</button></li></ul>
+        <div class="controls" style="margin-top:6px"><input type="email" v-model="settings.newReviewer" placeholder="name@company.com" style="flex:1" @keydown.enter.prevent="addReviewer"><button class="ghost" @click="addReviewer">Add</button></div>
+      </section>
+      <section v-if="settings.globalAdmins">
+        <h3 style="margin:0 0 6px;font-size:14px">Global admins</h3>
+        <ul class="chip-list"><li v-for="e in settings.globalAdmins" :key="e">{{ e }}<button @click="removeGlobalAdmin(e)" :aria-label="'Remove ' + e">×</button></li></ul>
+        <div class="controls" style="margin-top:6px"><input type="email" v-model="settings.newAdmin" placeholder="name@company.com" style="flex:1"><button class="ghost" @click="addGlobalAdmin">Add</button>
+          <button class="ghost" @click="saveGlobalAdmins">Save admins</button></div>
+      </section>
+    </template>
+    <div class="controls" style="justify-content:flex-end">
+      <button class="ghost" @click="settings.open = false">Cancel</button>
+      <button @click="saveSettings" :disabled="!settings.draft">Save settings</button>
+    </div>
+  </div>
+</div>

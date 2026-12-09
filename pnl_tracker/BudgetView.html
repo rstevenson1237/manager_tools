@@ -1,0 +1,170 @@
+<!-- ============ BUDGET REVIEW (included by Index.html) ============ -->
+<!-- ============================== BUDGET REVIEW ============================== -->
+<template v-if="view === 'budget'">
+  <div class="row no-print">
+    <div class="controls">
+      <div class="field"><label for="bv-prop">Property</label>
+        <select id="bv-prop" v-model="reviewProperty" @change="reviewYear = null; loadReview()">
+          <option v-for="p in budgetProperties" :key="p.code" :value="p.code">{{ p.name }}</option>
+        </select></div>
+      <div class="field"><label for="bv-year">Budget</label>
+        <select id="bv-year" v-model="reviewYear" @change="loadReview">
+          <option v-for="b in budgetsFor(reviewProperty)" :key="b.year" :value="b.year">{{ b.year }} · {{ b.status === 'draft' ? 'Draft' : 'Approved' }}</option>
+        </select></div>
+    </div>
+    <div class="controls">
+      <button v-if="boot.isAdmin" class="ghost" @click="go('upload')">Upload a new version</button>
+      <button v-if="budgetQs" @click="qsCopy(budgetQs)">Copy the questions ({{ qsPickedItems(budgetQs).length }})</button>
+      <button class="ghost" @click="printPage" :disabled="!review">Print / save as PDF</button>
+    </div>
+  </div>
+  <div v-if="!budgetProperties.length" class="empty">No budgets on file yet.<template v-if="boot.isAdmin"> Upload one in <button class="link" @click="go('upload')">Upload &amp; settings</button>.</template></div>
+  <div v-if="loading.review" class="muted"><span class="spin"></span>Loading…</div>
+  <div v-else-if="reviewError" class="banner warn">{{ reviewError }}</div>
+  <template v-if="review && !loading.review">
+    <div>
+      <div class="muted">{{ reviewStatusSentence }}</div>
+      <h1>{{ propertyName(review.property) }} · {{ review.year }} budget <span :class="['badge', review.status]">{{ review.status === 'draft' ? 'Draft' : 'Approved' }}</span></h1>
+      <div class="muted" style="margin-top:4px">
+        Compared with R365 actuals for {{ spanLabel([review.basis.first, review.basis.last]) }}<template v-if="review.basis.covered < 12"> ({{ review.basis.covered }} months on file; budget compared over the same months)</template><template v-if="review.track">
+        · last budget: {{ review.track.year }}, {{ spanLabel([review.track.first, review.track.last]) }} on file</template><template v-else> · no {{ review.year - 1 }} budget on file to check the track record</template>.
+      </div>
+    </div>
+    <question-overview :set="budgetQs"></question-overview>
+    <div v-if="!review.basis.covered" class="banner warn">No months from {{ review.year - 1 }} or {{ review.year - 2 }} are on file for this property, so there is nothing to compare the budget with.</div>
+
+    <div class="row" style="align-items:stretch">
+      <div class="hero" style="flex:1 1 340px">
+        <div class="label">Budgeted operating income</div>
+        <div><span class="value">{{ money(review.headline.budOi) }}</span> <span style="color:#C9CED6">{{ pct(review.headline.budOiPct) }} of sales</span></div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px 18px" v-if="review.headline.pyOi != null">
+          <span>Last year {{ money(review.headline.pyOi) }} ({{ pct(review.headline.pyOiPct) }}) ·
+            <b :class="review.headline.compOi >= review.headline.pyOi ? 'good' : 'bad'">{{ signed(review.headline.compOi - review.headline.pyOi) }}</b></span>
+          <span>Net sales {{ money(review.headline.budNet) }}<template v-if="review.headline.growthPct != null"> ·
+            <b :class="review.headline.growthPct >= 0 ? 'good' : 'bad'">{{ signedPct(review.headline.growthPct) }}</b> on last year</template></span>
+        </div>
+        <div class="warn" v-if="review.headline.trackOi">{{ review.track.year }} budget so far: operating income {{ money(review.headline.trackOi.actual) }} against {{ money(review.headline.trackOi.budget) }} budgeted
+          ({{ signed(review.headline.trackOi.variance) }}); net sales {{ money(review.headline.trackNet.act) }} against {{ money(review.headline.trackNet.bud) }}.</div>
+      </div>
+      <div class="grid" style="flex:999 1 560px">
+        <div class="card stat" v-for="k in review.kpis" :key="k.key">
+          <div class="label">{{ k.label }}</div>
+          <div class="value">{{ pct(k.budget) }}</div>
+          <div class="sub">Last year {{ pct(k.py) }}<template v-if="k.budget != null && k.py != null"> · <b :class="cls(k.py - k.budget)">{{ signedPts(k.budget - k.py) }}</b></template></div>
+          <div class="sub" v-if="k.prevBudget != null">{{ review.track.year }} budget {{ pct(k.prevBudget) }}, actual {{ pct(k.prevActual) }}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid wide" style="align-items:start">
+      <div class="card">
+        <div class="row" style="margin-bottom:10px"><h2>Where the budget pushes · {{ review.pushes.length }}</h2>
+          <span class="muted">Costs {{ review.rules.pushPts }} pts of sales or more below last year (worth {{ money(review.rules.minImpact) }}+), and sales growth</span></div>
+        <p v-if="!review.pushes.length" class="muted">Nothing is budgeted much better than last year.</p>
+        <div class="review-list">
+          <div v-for="x in review.pushes" :key="'p' + x.key" class="review-item">
+            <div class="row" style="align-items:baseline;gap:8px">
+              <b v-if="x.kind === 'sales'"><qs-dot :set="budgetQs" :id="'p' + x.key"></qs-dot>Net sales {{ signedPct(x.growthPct) }} on last year</b>
+              <b v-else><qs-dot :set="budgetQs" :id="'p' + x.key"></qs-dot>{{ lineName(x) }} · {{ pct(x.budgetPct) }} of {{ x.pctOf || 'sales' }} <span class="muted">vs {{ pct(x.pyPct) }} last year</span></b>
+              <b class="good">{{ signed(x.impact) }}</b>
+            </div>
+            <div class="muted" v-if="x.kind === 'sales' && x.months.length">Most of the change: <span v-for="(m, i) in x.months" :key="m.month">{{ i ? ', ' : '' }}{{ monthLabel(m.month, true) }} {{ signed(m.change) }}</span></div>
+            <div class="muted" v-if="x.kind === 'cost'">{{ money(x.impact) }} less than running at last year's rate on the budgeted sales.</div>
+            <div v-if="x.track" class="track">
+              <template v-if="x.kind === 'sales'">{{ review.track.year }} budget assumed {{ signedPct(x.track.assumedPct) }}; {{ x.track.months }} months in, it is {{ signedPct(x.track.deliveredPct) }}.</template>
+              <template v-else>{{ review.track.year }} budget asked for {{ pct(x.track.budgetPct) }}; it ran {{ pct(x.track.actualPct) }}.</template>
+              <span v-if="x.repeat" class="badge preliminary">Missed last year</span>
+            </div>
+          </div>
+        </div>
+        <template v-if="review.room.length">
+          <h3 class="sub-head">Room in the budget · {{ review.room.length }}</h3>
+          <p class="muted" style="margin:0 0 6px">Budgeted worse than last year. Fine if planned (price increases, new staff); otherwise a cushion.</p>
+          <div class="review-list">
+            <div v-for="x in review.room" :key="'r' + x.key" class="review-item">
+              <div class="row" style="align-items:baseline;gap:8px">
+                <b v-if="x.kind === 'sales'"><qs-dot :set="budgetQs" :id="'r' + x.key"></qs-dot>Net sales {{ signedPct(x.growthPct) }} on last year</b>
+                <b v-else><qs-dot :set="budgetQs" :id="'r' + x.key"></qs-dot>{{ lineName(x) }} · {{ pct(x.budgetPct) }} of {{ x.pctOf || 'sales' }} <span class="muted">vs {{ pct(x.pyPct) }} last year</span></b>
+                <b class="bad">{{ signed(x.impact) }}</b>
+              </div>
+            </div>
+          </div>
+        </template>
+      </div>
+      <div class="card">
+        <div class="row" style="margin-bottom:10px"><h2>Looks budgeted incorrectly · {{ review.issues.length }}</h2>
+          <span class="muted"><span class="badge trend">Likely error</span> <span class="badge spike">Check</span></span></div>
+        <p v-if="!review.issues.length" class="muted">Nothing looks out of place.</p>
+        <div class="review-list">
+          <div v-for="(x, i) in review.issues" :key="'i' + i" class="review-item">
+            <div class="row" style="align-items:baseline;gap:8px">
+              <span><qs-dot :set="budgetQs" :id="'i' + i"></qs-dot><span :class="['badge', x.severity === 'error' ? 'trend' : 'spike']">{{ x.severity === 'error' ? 'Likely error' : 'Check' }}</span>
+                <b style="margin-left:4px">{{ x.key && x.name && x.title.indexOf(x.name) === -1 ? lineName(x) + ': ' : '' }}{{ x.title }}</b></span>
+              <b v-if="x.impact" class="muted" style="font-size:13px">{{ money(x.impact) }}</b>
+            </div>
+            <div class="muted">{{ x.detail }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card flush">
+      <div class="head"><h2>Budget against last year</h2>
+        <span class="muted"><span class="good"><b>▲</b></span> push · <span class="bad"><b>▽</b></span> room · <b class="bad">!</b> see "looks budgeted incorrectly"</span></div>
+      <div class="pl-scroll">
+        <table :style="{ minWidth: (lineColWidth + 8 * 100) + 'px' }">
+          <thead><tr>
+            <th class="line-col" :style="lineColStyle">Line
+              <span class="col-resize no-print" :class="{ dragging: resizing }" role="separator" aria-orientation="vertical" tabindex="0"
+                :aria-valuenow="lineColWidth" :aria-valuemin="LINE_COL_MIN" :aria-valuemax="LINE_COL_MAX" aria-label="Resize the line column"
+                title="Drag to resize · double-click to reset" @pointerdown="startResize" @dblclick="resetLineCol" @keydown="keyResize"></span></th>
+            <th>{{ review.year }} budget</th><th>% sales</th><th>Last year</th><th>% sales</th><th>Change</th><th>Change %</th><th>% sales change</th>
+            <th>{{ review.year - 1 }} budget vs actual</th></tr></thead>
+          <tbody>
+            <template v-for="r in reviewRows" :key="r.id">
+              <tr v-if="r.head" class="sec"><td colspan="9"><span class="sec-label">{{ r.head }}</span></td></tr>
+              <tr v-else :class="{ total: r.kind === 'sectionTotal' || (r.kind === 'computed' && r.key !== 'OPERATING_INCOME'), key: r.key === 'OPERATING_INCOME' }">
+                <td class="line-col" :style="lineColStyle" :class="{ indent: r.kind === 'line' || r.kind === 'group', indent2: r.kind === 'sub' }">
+                  {{ lineLabel(r) }}<span v-if="r.mark === 'push'" class="good" title="Pushed: better than last year"> ▲</span><span v-if="r.mark === 'room'" class="bad" title="Room: worse than last year"> ▽</span><b v-if="r.issues" class="bad" title="See looks budgeted incorrectly"> !</b>
+                </td>
+                <td>{{ money(r.budget) }}</td>
+                <td class="muted" :title="'% of ' + r.pctOf">{{ pct(r.budgetPct) }}</td>
+                <td class="muted">{{ r.py == null ? '—' : money(r.py) }}</td>
+                <td class="muted" :title="'% of ' + r.pctOf">{{ pct(r.pyPct) }}</td>
+                <td :class="cls(r.better)">{{ r.change == null ? '—' : signed(r.change) }}</td>
+                <td :class="cls(r.better)">{{ r.changePct == null ? '—' : signedPct(r.changePct) }}</td>
+                <td :class="r.pts == null || r.key === 'NET_SALES' ? 'muted' : cls(direction(r) * r.pts * 1000)">{{ r.pts == null || r.key === 'NET_SALES' ? '—' : signedPts(r.pts) }}</td>
+                <td :class="cls(r.track && r.track.variance)">{{ r.track ? signed(r.track.variance) : '—' }}</td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      <div class="muted" style="padding:10px 16px">Cost of sales lines are a % of their own sales (food cost of food sales, and so on); total cost of sales and every other line are a % of net sales.
+        Change compares the budget with last year over the same {{ review.basis.covered }} calendar months<template v-if="review.basis.covered < 12">; the budget column shows the full year</template>.
+        Blue = better for the property. "{{ review.year - 1 }} budget vs actual" covers the months of {{ review.year - 1 }} on file<template v-if="!review.track"> (no {{ review.year - 1 }} budget on file)</template>.</div>
+    </div>
+
+    <div class="card flush">
+      <div class="head"><h2>Month by month</h2><span class="muted">Each month against the same month last year</span></div>
+      <div class="scroll">
+        <table style="min-width:860px">
+          <thead><tr><th>Month</th><th>Budget net sales</th><th>Last year</th><th>Growth</th><th>Budget OI</th><th>OI %</th><th>Last year OI %</th><th>Prime %</th><th>Last year prime %</th></tr></thead>
+          <tbody>
+            <tr v-for="m in review.monthly" :key="m.month">
+              <td><b>{{ monthLabel(m.month, true) }}</b> <span class="muted" v-if="m.basis && m.basis.slice(0, 4) != review.year - 1">vs {{ monthLabel(m.basis, true) }}</span></td>
+              <td>{{ money(m.budNet) }}</td>
+              <td class="muted">{{ m.pyNet == null ? '—' : money(m.pyNet) }}</td>
+              <td :class="cls(m.growthPct)">{{ m.growthPct == null ? '—' : signedPct(m.growthPct) }}</td>
+              <td>{{ money(m.budOi) }}</td>
+              <td>{{ pct(m.budOiPct) }}</td>
+              <td class="muted">{{ pct(m.pyOiPct) }}</td>
+              <td>{{ pct(m.budPrimePct) }}</td>
+              <td class="muted">{{ pct(m.pyPrimePct) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </template>
+</template>

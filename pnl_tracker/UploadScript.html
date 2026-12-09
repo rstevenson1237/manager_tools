@@ -1,0 +1,131 @@
+<script>
+  /* Upload & settings: P&L and budget uploads, what is on file, and the
+   * settings dialog (included by Index.html before the main script). Admins only. */
+
+  const UploadMixin = {
+    data() {
+      return {
+        pnl: { stage: null, fileName: '', text: null, asOf: today(), preview: null, error: '' },
+        budget: { stage: null, mode: 'xlsx', fileName: '', base64: null, sheetId: '', year: null, property: '', preview: null, error: '' },
+        settings: { open: false, draft: null, error: '', newViewer: '', newAdmin: '', newReviewer: '', globalAdmins: null, minPctWhole: 10 }
+      };
+    },
+    computed: {
+      previewByProperty() {
+        if (!this.pnl.preview) return [];
+        const by = {};
+        this.pnl.preview.months.forEach(m => { (by[m.property] = by[m.property] || { code: m.property, name: m.propertyName, months: [] }).months.push(m); });
+        return Object.values(by);
+      },
+      fileGridPeriods() {
+        const latest = this.periods[0] || addMonths(today().slice(0, 7), 0);
+        const out = []; for (let i = 23; i >= 0; i--) out.push(addMonths(latest, -i)); return out;
+      }
+    },
+    methods: {
+      /* ---------- P&L upload ---------- */
+      onPnlFile(e) {
+        const f = e.target.files[0]; if (!f) return;
+        const reader = new FileReader();
+        reader.onload = ev => { e.target.value = ''; this.pnl.fileName = f.name; this.pnl.text = ev.target.result; this.previewPnl(); };
+        reader.readAsText(f);
+      },
+      async previewPnl() {
+        this.pnl.stage = 'reading'; this.pnl.error = ''; this.pnl.preview = null;
+        try { this.pnl.preview = await gas('previewPnlUpload', this.pnl.text, this.pnl.fileName, this.pnl.asOf); this.pnl.stage = 'preview'; }
+        catch (err) { this.pnl.stage = 'error'; this.pnl.error = err.message; }
+      },
+      async commitPnl() {
+        this.pnl.stage = 'saving';
+        try {
+          const res = await gas('commitPnlUpload', this.pnl.text, this.pnl.fileName, this.pnl.asOf);
+          this.toast('Saved ' + res.months + ' month × property combinations.', 'success');
+          this.resetPnl();
+          await this.loadBoot(false);
+          if (res.latest) this.period = res.latest;
+        } catch (err) { this.pnl.stage = 'error'; this.pnl.error = err.message; }
+      },
+      resetPnl() { this.pnl = { stage: null, fileName: '', text: null, asOf: this.pnl.asOf, preview: null, error: '' }; },
+
+      /* ---------- budget upload ---------- */
+      onBudgetFile(e) {
+        const f = e.target.files[0]; if (!f) return;
+        const reader = new FileReader();
+        reader.onload = ev => { e.target.value = ''; this.budget.fileName = f.name; this.budget.base64 = String(ev.target.result).split(',')[1]; this.previewBudget(); };
+        reader.readAsDataURL(f);
+      },
+      async previewBudget() {
+        this.budget.stage = 'reading'; this.budget.error = ''; this.budget.preview = null;
+        const req = this.budget.mode === 'sheet' ? { sheetId: this.budget.sheetId } : { base64: this.budget.base64, fileName: this.budget.fileName };
+        try {
+          const p = await gas('previewBudgetUpload', req);
+          this.budget.preview = p; this.budget.year = p.year; this.budget.property = p.suggestedProperty || ''; this.budget.stage = 'preview';
+        } catch (err) { this.budget.stage = 'error'; this.budget.error = err.message; }
+      },
+      async commitBudget() {
+        this.budget.stage = 'saving';
+        try {
+          const res = await gas('commitBudgetUpload', this.budget.preview.token, this.budget.property, this.budget.year);
+          this.toast('Saved the ' + res.year + ' budget for ' + this.propertyName(res.property) + (res.status === 'draft' ? ' as a draft' : '') + '.', 'success');
+          this.resetBudget(); await this.loadBoot(false);
+          this.openReview(res.property, res.year);
+        } catch (err) { this.budget.stage = 'error'; this.budget.error = err.message; }
+      },
+      resetBudget() { this.budget = { stage: null, mode: this.budget.mode, fileName: '', base64: null, sheetId: '', year: null, property: '', preview: null, error: '' }; },
+
+      async removeMonth(code, period) {
+        if (!confirm('Remove ' + this.monthLabel(period) + ' for ' + this.propertyName(code) + '? It can be uploaded again later.')) return;
+        try { await gas('removeMonth', code, period); this.toast('Removed.', 'success'); await this.loadBoot(false); }
+        catch (err) { this.toast(err.message, 'error'); }
+      },
+      async removeBudget(code, year) {
+        if (!confirm('Remove the ' + year + ' budget for ' + this.propertyName(code) + '?')) return;
+        try { await gas('removeBudget', code, year); this.toast('Budget removed.', 'success'); await this.loadBoot(false); }
+        catch (err) { this.toast(err.message, 'error'); }
+      },
+
+      /* ---------- settings ---------- */
+      async openSettings() {
+        this.settings = { open: true, draft: null, error: '', newViewer: '', newAdmin: '', newReviewer: '', globalAdmins: null, minPctWhole: 10 };
+        try {
+          const s = await gas('getSettings');
+          this.settings.draft = s; this.settings.minPctWhole = Math.round(s.rules.minPct * 100);
+          try { this.settings.globalAdmins = await gas('getGlobalAdmins'); } catch (e) { this.settings.globalAdmins = null; }
+        } catch (err) { this.settings.error = err.message; }
+      },
+      addViewer() {
+        const e = this.settings.newViewer.trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) { this.settings.error = 'Enter a valid email address.'; return; }
+        if (!this.settings.draft.viewers.some(x => x.toLowerCase() === e.toLowerCase())) this.settings.draft.viewers.push(e);
+        this.settings.newViewer = ''; this.settings.error = '';
+      },
+      async saveSettings() {
+        const payload = JSON.parse(JSON.stringify(this.settings.draft));
+        payload.rules.minPct = (Number(this.settings.minPctWhole) || 0) / 100;
+        try { await gas('saveSettings', payload); this.settings.open = false; this.toast('Settings saved.', 'success'); await this.loadBoot(false); this.go(this.view); }
+        catch (err) { this.settings.error = err.message; }
+      },
+      addReviewer() {
+        const e = this.settings.newReviewer.trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) { this.settings.error = 'Enter a valid email address.'; return; }
+        const list = this.settings.draft.inventory.reviewers;
+        if (!list.some(x => x.toLowerCase() === e.toLowerCase())) list.push(e);
+        this.settings.newReviewer = ''; this.settings.error = '';
+      },
+      addGlobalAdmin() {
+        const e = this.settings.newAdmin.trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) { this.settings.error = 'Enter a valid email address.'; return; }
+        if (!this.settings.globalAdmins.some(x => x.toLowerCase() === e.toLowerCase())) this.settings.globalAdmins.push(e);
+        this.settings.newAdmin = '';
+      },
+      removeGlobalAdmin(e) {
+        if (this.settings.globalAdmins.length <= 1) { this.settings.error = 'At least one global admin is required.'; return; }
+        this.settings.globalAdmins = this.settings.globalAdmins.filter(x => x !== e);
+      },
+      async saveGlobalAdmins() {
+        try { this.settings.globalAdmins = await gas('saveGlobalAdmins', this.settings.globalAdmins); this.toast('Global admins saved.', 'success'); }
+        catch (err) { this.settings.error = err.message; }
+      }
+    }
+  };
+</script>
