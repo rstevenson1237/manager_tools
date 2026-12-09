@@ -1,0 +1,77 @@
+<script>
+  /* Budget review (included by Index.html before the main script). The main
+   * app mixes this in: it shares boot, go(), toast() and the number formatting. */
+
+  const BudgetMixin = {
+    data() {
+      return {
+        review: null, reviewError: '', reviewProperty: null, reviewYear: null
+      };
+    },
+    computed: {
+      budgetProperties() {
+        const has = {}; (this.boot.budgets || []).forEach(b => { has[b.property] = true; });
+        return (this.boot.properties || []).filter(p => has[p.code]);
+      },
+      reviewRows() {
+        if (!this.review) return [];
+        const out = []; let sec = null;
+        this.review.rows.forEach((r, i) => {
+          if (r.section !== sec) { sec = r.section; out.push({ id: 'h' + i, head: SECTION_NAMES[sec] || sec }); }
+          out.push(Object.assign({ id: r.key }, r));
+        });
+        return out;
+      },
+      reviewStatusSentence() {
+        const r = this.review; if (!r) return '';
+        const up = r.upload && r.upload.at ? ' · uploaded ' + this.dayLabel(r.upload.at.slice(0, 10)) + ', ' + r.upload.at.slice(0, 4) + (r.upload.by ? ' by ' + r.upload.by : '') + (r.upload.file ? ' (' + r.upload.file + ')' : '') : '';
+        return (r.status === 'draft' ? 'Draft · counts as approved from Jan 1, ' + r.year + '; a new version can be uploaded any time' : 'Approved (the year has started)') + up;
+      },
+      /** Budget review. Likely errors and where the budget pushes are major; checks and room are minor. */
+      budgetQs() {
+        const r = this.review; if (!r || this.loading.review) return null;
+        const items = [];
+        const xTitle = x => x.kind === 'sales' ? 'Net sales ' + this.signedPct(x.growthPct) + ' on last year'
+          : this.lineName(x) + ' at ' + this.pct(x.budgetPct) + ' of ' + (x.pctOf || 'sales') + ' vs ' + this.pct(x.pyPct) + ' last year';
+        const track = x => !x.track ? '' : (x.kind === 'sales'
+          ? r.track.year + ' budget assumed ' + this.signedPct(x.track.assumedPct) + '; ' + x.track.months + ' months in, it is ' + this.signedPct(x.track.deliveredPct) + '.'
+          : r.track.year + ' budget asked for ' + this.pct(x.track.budgetPct) + '; it ran ' + this.pct(x.track.actualPct) + '.') + (x.repeat ? ' Missed last year.' : '');
+        const issue = (x, i) => ({ id: 'i' + i, major: x.severity === 'error', amount: x.impact || null,
+          title: (x.key && x.name && x.title.indexOf(x.name) === -1 ? this.lineName(x) + ': ' : '') + x.title + (x.severity === 'error' ? ' (likely error)' : ' (check)'),
+          lines: [x.detail] });
+        r.issues.forEach((x, i) => { if (x.severity === 'error') items.push(issue(x, i)); });
+        r.pushes.forEach(x => items.push({ id: 'p' + x.key, major: true, title: xTitle(x), amount: x.impact,
+          lines: [x.kind === 'sales' ? (x.months.length ? 'Most of the change: ' + x.months.map(m => this.monthLabel(m.month, true) + ' ' + this.signed(m.change)).join(', ') + '.' : '')
+            : '$' + this.money(x.impact) + ' less than running at last year\'s rate on the budgeted sales. How will it be reached?', track(x)] }));
+        r.issues.forEach((x, i) => { if (x.severity !== 'error') items.push(issue(x, i)); });
+        r.room.forEach(x => items.push({ id: 'r' + x.key, major: false, title: xTitle(x), amount: x.impact,
+          lines: ['Budgeted $' + this.money(Math.abs(x.impact)) + ' worse than last year. Planned, or a cushion?'] }));
+        const h = r.headline;
+        let overview = 'The ' + r.year + ' budget plans operating income of $' + this.money(h.budOi) + ' (' + this.pct(h.budOiPct) + ' of sales) on net sales of $' + this.money(h.budNet)
+          + (h.growthPct != null ? ', ' + this.signedPct(h.growthPct) + ' on last year' : '')
+          + (h.pyOi != null ? ', against $' + this.money(h.pyOi) + ' (' + this.pct(h.pyOiPct) + ') last year' : '');
+        if (h.trackOi) overview += '; ' + r.track.year + ' is running $' + this.money(Math.abs(h.trackOi.variance)) + (h.trackOi.variance >= 0 ? ' ahead of' : ' behind') + ' its budgeted operating income so far';
+        return { mod: 'budget', key: 'budget|' + r.property + '|' + r.year,
+          heading: this.propertyName(r.property) + ' · ' + r.year + ' budget: questions', overview: overview + '.', notes: [],
+          minorLabel: 'Minor', empty: 'Nothing in the budget looks out of place.', items: items };
+      }
+    },
+    methods: {
+      openReview(code, year) { this.reviewProperty = code; this.reviewYear = year; this.go('budget'); },
+      async loadReview() {
+        const props = this.budgetProperties;
+        if (!props.length) { this.review = null; return; }
+        if (!props.some(p => p.code === this.reviewProperty)) {
+          this.reviewProperty = (props.filter(p => p.code === this.property)[0] || props[0]).code;
+          this.reviewYear = null;
+        }
+        const years = this.budgetsFor(this.reviewProperty).map(b => b.year);
+        if (years.indexOf(Number(this.reviewYear)) === -1) this.reviewYear = years[0];
+        this.loading.review = true; this.reviewError = '';
+        try { this.review = await gas('getBudgetReview', this.reviewProperty, this.reviewYear); }
+        catch (err) { this.review = null; this.reviewError = err.message; }
+        this.loading.review = false;
+      }
+    }
+  };
+</script>

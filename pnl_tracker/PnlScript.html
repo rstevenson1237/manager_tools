@@ -1,0 +1,220 @@
+<script>
+  /* P&L reports: Portfolio, Period report and Trends (included by Index.html
+   * before the main script). The main app mixes this in: it shares boot, go(),
+   * toast(), the grouping and period, and the number formatting. */
+  const TREND_KEYS = [
+    { key: 'OI_PCT', label: 'Operating income %' }, { key: 'OPERATING_INCOME', label: 'Operating income ($)' },
+    { key: 'NET_SALES', label: 'Net sales' }, { key: 'PRIME_PCT', label: 'Prime cost %' },
+    { key: 'COS_PCT', label: 'Cost of sales %' }, { key: 'LABOR_PCT', label: 'Labor %' },
+    { key: 'EXP_PCT', label: 'Expenses (7000) %' },
+    { key: '5002', label: '5002 Food Cost' }, { key: '5185', label: '5185 Beer, Wine & Liquor' },
+    { key: '6110', label: '6110 Management' }, { key: '6201', label: '6201 FOH Hourly' }, { key: '6209', label: '6209 BOH Hourly' },
+    { key: '6275', label: '6275 Payroll Related' }, { key: '7005', label: '7005 Direct Operating' },
+    { key: '7202', label: '7202 Music & Entertainment' }, { key: '7300', label: '7300 Marketing' },
+    { key: '7400', label: '7400 Utilities' }, { key: '7500', label: '7500 General & Admin' },
+    { key: '7590', label: '7590 Repairs & Maintenance' }, { key: '9100', label: '9100 Management Fee' },
+    { key: '8100', label: '8100 Occupancy' }
+  ];
+  const MATRIX_KEYS = ['NET_SALES', 'OPERATING_INCOME', 'OI_PCT', 'PRIME_PCT', 'LABOR_PCT', 'EXP_PCT'];
+
+  const PnlMixin = {
+    data() {
+      return {
+        TREND_KEYS,
+        portfolio: null, report: null, reportError: '', trends: null, noteDraft: '',
+        trendProperty: 'ALL', trendKey: 'OI_PCT'
+      };
+    },
+    computed: {
+      groupingNoun() { return { month: 'Month', quarter: 'Quarter', ytd: 'Through' }[this.grouping]; },
+      priorLabel() { return { month: 'Prior month', quarter: 'Prior quarter', ytd: 'Last year YTD' }[this.grouping]; },
+      reportGrouped() { return !!this.report && !!this.report.grouping && this.report.grouping !== 'month'; },
+      portfolioStage() {
+        if (!this.portfolio) return null;
+        const st = this.portfolio.rows.filter(r => r.onFile).map(r => r.stage);
+        return st.indexOf('mtd') !== -1 ? 'mtd' : (st.indexOf('preliminary') !== -1 ? 'preliminary' : (st.length ? 'settled' : null));
+      },
+      portfolioMissing() { return this.portfolio ? this.portfolio.rows.filter(r => r.missing).length : 0; },
+      portfolioFlags() { return this.portfolio ? this.portfolio.rows.reduce((s, r) => s + (r.flags || 0), 0) : 0; },
+      activeFlags() { return this.report ? this.report.flags.filter(f => !f.tagged) : []; },
+      reportRows() {
+        if (!this.report) return [];
+        const out = []; let sec = null;
+        this.report.rows.forEach((r, i) => {
+          if (r.section !== sec) { sec = r.section; out.push({ id: 'h' + i, head: SECTION_NAMES[sec] || sec }); }
+          out.push(Object.assign({ id: r.key }, r));
+        });
+        return out;
+      },
+      chart() {
+        if (!this.trends || !this.trends.length) return null;
+        const t = this.trends[0];
+        const w = 900, h = 260, left = 56, top = 14, bottom = 28;
+        const vals = [];
+        t.points.forEach(p => { [p.actual, p.budget, p.ly].forEach(v => { if (v != null) vals.push(v); }); });
+        if (!vals.length) return null;
+        let lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+        if (t.isPct) { lo = Math.min(lo, 0); }
+        if (hi === lo) { hi += 1; lo -= 1; }
+        const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+        const n = t.points.length;
+        const X = i => left + i * (w - left - 20) / (n - 1);
+        const Y = v => top + (hi - v) / (hi - lo) * (h - top - bottom);
+        const line = key => { const pts = t.points.map((p, i) => p[key] == null ? null : X(i) + ',' + Y(p[key])).filter(Boolean); return pts.length > 1 ? pts.join(' ') : null; };
+        const segs = []; let cur = [];
+        t.points.forEach((p, i) => { if (p.actual == null) { if (cur.length > 1) segs.push(cur.join(' ')); cur = []; } else cur.push(X(i) + ',' + Y(p.actual)); });
+        if (cur.length > 1) segs.push(cur.join(' '));
+        const grid = []; for (let g = 0; g <= 4; g++) { const v = lo + (hi - lo) * g / 4; grid.push({ y: Y(v), label: t.isPct ? v.toFixed(0) + '%' : this.compact(v) }); }
+        return {
+          w, h, left, label: t.label, isPct: t.isPct, grid,
+          budget: line('budget'), ly: line('ly'), actualSegments: segs,
+          dots: t.points.map((p, i) => p.actual == null ? null : { period: p.period, x: X(i), y: Y(p.actual), v: p.actual, stage: p.stage, final: p.stage === 'settled' }).filter(Boolean),
+          xLabels: t.points.map((p, i) => ({ x: X(i), label: i % 3 === 0 || i === n - 1 ? this.monthLabel(p.period, true) : '' }))
+        };
+      },
+      /* ---------- questions for the property (see QuestionsScript) ---------- */
+      /** Period report. Month: flags and lines that posted nothing are major (timing-tagged flags and
+       *  lines "not posted yet" are minor); any other cost line worse than budget by driverMin is minor.
+       *  Quarter / YTD have no flags: a cost line worse than budget by the flag rule is major. */
+      pnlQs() {
+        const r = this.report; if (!r || this.loading.report) return null;
+        const grouped = this.reportGrouped, R = this.rules, small = R.driverMin || 1000;
+        const span = grouped ? this.groupLabel(r.period, r.grouping) : this.monthLabel(r.period);
+        const items = [];
+        r.flags.forEach(f => {
+          const lines = [this.flagTypeLabel(f.type) + ': ' + f.reason + (f.tagged ? ' (tagged as timing / accrual)' : '') + '.'];
+          if (f.drivers) {
+            f.drivers.lines.forEach(d => lines.push(d.code + ' ' + d.name + ': ' + this.money(d.actual) + ' vs ' + this.money(d.ref) + ' ' + f.drivers.basis + ' (' + this.signed(-d.worseBy) + ')'));
+            if (f.drivers.offset) { const o = f.drivers.offset; lines.push(o.code + ' ' + o.name + ' offset: ' + this.money(o.actual) + ' vs ' + this.money(o.ref) + ' (' + this.signed(-o.worseBy) + ')'); }
+          }
+          items.push({ id: 'f' + f.key, major: !f.tagged, title: f.key + ' ' + f.name, amount: f.overBy || null, lines: lines });
+        });
+        r.missing.forEach(m => items.push({ id: 'm' + m.key, major: m.severity === 'warning', amount: m.expected,
+          title: m.key + ' ' + m.name + (m.severity === 'warning' ? ' (nothing posted)' : ' (not posted yet)'),
+          lines: ['Posted in each of the last ' + m.monthsPosted + ' months; expected about $' + this.money(m.expected) + ' (' + m.basis + '). Was it missed?'] }));
+        r.rows.forEach(row => {
+          if ((row.kind !== 'line' && row.kind !== 'group') || ['5000', '6000', '7000', '8000'].indexOf(row.section) === -1) return;
+          if (row.flag || row.missing || row.varBudget == null || -row.varBudget < small) return;
+          const worse = -row.varBudget;
+          const major = grouped && worse >= R.minDollar && (row.budget <= 0 || worse / Math.abs(row.budget) >= R.minPct);
+          items.push({ id: 'v' + row.key, major: major, title: this.lineLabel(row), amount: worse,
+            lines: ['$' + this.money(row.actual) + ' against $' + this.money(row.budget) + ' budgeted' + (row.ly != null ? ' and $' + this.money(row.ly) + ' last year' : '') +
+              (row.pct != null ? '; ' + this.pct(row.pct) + ' of ' + row.pctOf + (row.budgetPct != null ? ' vs ' + this.pct(row.budgetPct) + ' budgeted' : '') : '') + '.'] });
+        });
+        items.sort((a, b) => (b.major - a.major) || (a.id[0] === 'v' && b.id[0] === 'v' ? b.amount - a.amount : 0));
+        const h = r.headline, ns = r.rows.filter(x => x.key === 'NET_SALES')[0];
+        const mtd = r.stage === 'mtd';
+        const cmp = [];
+        if (h.operatingIncome != null && h.budget != null) cmp.push(this.qsVs(h.operatingIncome - h.budget, 'budget'));
+        if (h.operatingIncome != null && h.ly != null) cmp.push(this.qsVs(h.operatingIncome - h.ly, 'last year'));
+        let overview = (mtd ? 'Month to date through ' + this.dayLabel(r.asOf) + ', operating income is ' : (grouped ? span + ' operating income was ' : 'Operating income was '))
+          + '$' + this.money(h.operatingIncome) + ' (' + this.pct(h.operatingIncomePct) + ' of sales)' + (cmp.length ? ', ' + cmp.join(' and ') : '');
+        if (ns) overview += ', on net sales of $' + this.money(ns.actual) + (ns.budget ? ' (' + this.qsPct((ns.actual / ns.budget - 1) * 100) + ' against budget)' : '');
+        if (r.stage === 'preliminary') overview += '; the figures are preliminary';
+        return { mod: 'pnl', key: 'pnl|' + r.property + '|' + r.period + '|' + (r.grouping || 'month'),
+          heading: this.propertyName(r.property) + ' · ' + span + ' P&L: questions', overview: overview + '.', notes: [],
+          minorLabel: 'Minor', empty: 'Nothing flagged and no cost line over budget.', items: items };
+      },
+      matrixPeriods() { if (!this.trends) return []; return this.trends[1] ? this.trends[1].points.slice(-12).map(p => p.period) : []; },
+      matrix() {
+        if (!this.trends) return [];
+        return this.trends.slice(1).map(t => ({
+          key: t.key, label: t.label, isPct: t.isPct,
+          cells: t.points.slice(-12).map(p => ({ period: p.period, actual: p.actual, final: p.stage === 'settled',
+            delta: p.actual == null || p.budget == null ? null : (HIGHER_BETTER[t.key] ? 1 : -1) * (p.actual - p.budget) }))
+        }));
+      }
+    },
+    methods: {
+      barWidth(v) { const max = Math.max(40, ...this.portfolio.rows.filter(r => r.onFile).map(r => r.oiPct || 0)); return Math.max(0, Math.min(100, (v || 0) / max * 100)) + '%'; },
+      groupKey(p, grouping) { return grouping === 'quarter' ? p.slice(0, 4) + 'Q' + quarterOf(p) : p; },
+      groupLabel(p, grouping) {
+        if (!p) return '';
+        if (grouping === 'quarter') return 'Q' + quarterOf(p) + ' ' + p.slice(0, 4);
+        if (grouping === 'ytd') return 'Year to date · ' + (p.slice(5, 7) === '01' ? 'Jan' : 'Jan–' + MONTHS[+p.slice(5, 7) - 1]) + ' ' + p.slice(0, 4);
+        return this.monthLabel(p);
+      },
+      lyLabel(r) {
+        if (!r.hasLastYear) return 'Last year';
+        return r.grouping && r.grouping !== 'month' ? 'Last year' : this.monthLabel(r.lyPeriod);
+      },
+      /** Choices for the period dropdown. A quarter's value is its latest month on file. */
+      periodOptions(list) {
+        if (this.grouping === 'month') return list.map(p => ({ value: p, label: this.monthLabel(p) }));
+        if (this.grouping === 'ytd') return list.map(p => ({ value: p, label: this.monthLabel(p) }));
+        const seen = {}, out = [];
+        list.forEach(p => {
+          const k = this.groupKey(p, 'quarter'); if (seen[k]) return; seen[k] = true;
+          const done = +p.slice(5, 7) % 3 === 0;
+          out.push({ value: p, label: this.groupLabel(p, 'quarter') + (done ? '' : ' (through ' + MONTHS[+p.slice(5, 7) - 1] + ')') });
+        });
+        return out;
+      },
+      /** Keep the chosen period valid for the current grouping, staying in the same quarter where possible. */
+      snapPeriod(list) {
+        const opts = this.periodOptions(list);
+        if (!opts.length || opts.some(o => o.value === this.period)) return;
+        const k = this.period ? this.groupKey(this.period, this.grouping) : null;
+        const same = opts.filter(o => this.groupKey(o.value, this.grouping) === k)[0];
+        this.period = (same || opts[0]).value;
+      },
+      setGrouping() {
+        if (this.view === 'report') this.loadReport(); else this.loadPortfolio();
+      },
+      /** The question a P&L table row stands for, if any (a flag, a missing line or a line over budget). */
+      pnlRowId(r) { return ['f', 'm', 'v'].map(p => p + r.key).filter(id => this.qsItem(this.pnlQs, id))[0] || ''; },
+      lineLabel(r) { return (/^\d/.test(r.key) ? r.key + ' ' : '') + r.name; },
+      stageSentence(r) {
+        if (r.grouping && r.grouping !== 'month') {
+          const parts = [r.months.length + ' of ' + r.expectedMonths + ' months on file (' + this.spanLabel(r.months) + ')',
+            'data through ' + this.dayLabel(r.asOf)];
+          if (r.stage !== 'settled') parts.push(r.stage === 'mtd' ? 'latest month is month to date' : 'includes a preliminary month');
+          return parts.join(' · ');
+        }
+        if (r.stage === 'mtd') return 'Month to date · data through ' + this.dayLabel(r.asOf);
+        const end = r.period + '-' + String(new Date(+r.period.slice(0, 4), +r.period.slice(5, 7), 0).getDate()).padStart(2, '0');
+        if (r.stage === 'preliminary') {
+          const d = new Date(end + 'T12:00:00'); d.setDate(d.getDate() + this.rules.settleDays);
+          return 'Preliminary · data through ' + this.dayLabel(r.asOf) + ' · upload again on or after ' + MONTHS[d.getMonth()] + ' ' + d.getDate() + ' to settle';
+        }
+        return 'Settled · data through ' + this.dayLabel(r.asOf);
+      },
+      openReport(code, period) { this.property = code; this.period = period; this.go('report'); },
+      async loadPortfolio() {
+        if (!this.period) return;
+        this.snapPeriod(this.periods);
+        this.loading.portfolio = true;
+        try { this.portfolio = await gas('getPortfolio', this.period, this.grouping); }
+        catch (err) { this.toast(err.message, 'error'); }
+        this.loading.portfolio = false;
+      },
+      async loadReport() {
+        if (!this.property) return;
+        const list = this.periodsFor(this.property);
+        if (!list.length) { this.report = null; this.reportError = 'No months on file for ' + this.propertyName(this.property) + '.'; return; }
+        if (this.grouping === 'month' && list.indexOf(this.period) === -1) this.period = list[0];
+        this.snapPeriod(list);
+        this.loading.report = true; this.reportError = '';
+        try { this.report = await gas('getPeriodReport', this.property, this.period, this.grouping); this.noteDraft = this.report.note || ''; }
+        catch (err) { this.report = null; this.reportError = err.message; }
+        this.loading.report = false;
+      },
+      async loadTrends() {
+        if (!this.period) return;
+        this.loading.trends = true;
+        try { this.trends = await gas('getTrends', this.trendProperty, [this.trendKey].concat(MATRIX_KEYS), this.period, 24); }
+        catch (err) { this.toast(err.message, 'error'); }
+        this.loading.trends = false;
+      },
+      /* ---------- report actions ---------- */
+      async saveNote() {
+        try { await gas('saveNote', this.report.property, this.report.period, this.noteDraft); this.report.note = this.noteDraft; this.toast('Note saved.', 'success'); }
+        catch (err) { this.toast(err.message, 'error'); }
+      },
+      async toggleTiming(f) {
+        try { await gas('saveTag', this.report.property, this.report.period, f.key, !f.tagged, ''); this.toast(f.tagged ? 'Tag removed.' : 'Tagged as timing.', 'success'); this.loadReport(); }
+        catch (err) { this.toast(err.message, 'error'); }
+      }
+    }
+  };
+</script>

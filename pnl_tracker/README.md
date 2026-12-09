@@ -21,8 +21,10 @@ embeddable in Google Sites.
    folder: `Code.gs`, `Import.gs`, `Parse.gs`, `Budget.gs`, `Store.gs`,
    `Analysis.gs`, `Review.gs`, `InventoryRules.gs`, `InventoryCheck.gs`,
    `InventoryApi.gs`, `Labor.gs`, `LaborApi.gs`, and the HTML
-   files `Index`, `QuestionsScript`, `InventoryView`, `InventoryScript`, `LaborView` and
-   `LaborScript` (named exactly so, without `.html`). Replace `appsscript.json` with the one here
+   files `Index`, `PnlView`, `PnlScript`, `BudgetView`, `BudgetScript`,
+   `UploadView`, `UploadScript`, `SettingsView`, `QuestionsScript`,
+   `InventoryView`, `InventoryScript`, `LaborView` and `LaborScript` (named
+   exactly so, without `.html`). Replace `appsscript.json` with the one here
    (Project Settings → "Show appsscript.json"). It turns on the **Drive**
    advanced service (v3), which converts uploaded budget .xlsx files.
 2. In the editor, run **`setup()`**. It creates a workbook called
@@ -48,6 +50,10 @@ embeddable in Google Sites.
    `QuestionsScript`, and replace `Index`, `InventoryView`,
    `InventoryScript`, `LaborView` and `LaborScript`. Nothing to run: the
    questions are built in the page and nothing new is stored.
+8. Splitting the main page into one file per tab: add the HTML files
+   `PnlView`, `PnlScript`, `BudgetView`, `BudgetScript`, `UploadView`,
+   `UploadScript` and `SettingsView`, and replace `Index`. Nothing to run:
+   the page looks and works as before.
 
 Properties register themselves the first time an upload contains them
 (code and name come from R365, e.g. `ARG1M - Bygone`). Rename or hide them
@@ -496,10 +502,13 @@ reloaded. Nothing is saved, so the data workbook does not grow.
 | `LaborApi.gs` | Labor endpoints: upload, dashboard, week report, job codes | Yes |
 | `Import.gs` | Upload endpoints (preview / commit) | Yes |
 | `Code.gs` | Setup, access, settings, read endpoints | Yes |
-| `Index.html` | Portfolio, Period report, Trends, Budget review, Upload & settings | — |
-| `InventoryView.html`, `InventoryScript.html` | The Inventory tab (pulled into `Index.html` with `include()`) | — |
-| `LaborView.html`, `LaborScript.html` | The Labor tab (likewise) | — |
-| `QuestionsScript.html` | Questions for the property: tick boxes, overview and copied text, shared by four pages (likewise) | — |
+| `Index.html` | The page shell: styles, top tabs, shared formatting, navigation; pulls in every file below with `include()` | — |
+| `PnlView.html`, `PnlScript.html` | Portfolio, Period report and Trends | — |
+| `BudgetView.html`, `BudgetScript.html` | Budget review | — |
+| `UploadView.html`, `UploadScript.html`, `SettingsView.html` | Upload & settings, and the Settings dialog | — |
+| `InventoryView.html`, `InventoryScript.html` | The Inventory tab | — |
+| `LaborView.html`, `LaborScript.html` | The Labor tab | — |
+| `QuestionsScript.html` | Questions for the property: tick boxes, overview and copied text, shared by four pages | — |
 
 ### Tests
 

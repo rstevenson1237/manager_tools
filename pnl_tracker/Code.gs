@@ -25,9 +25,10 @@
  *     Code.gs      this file: setup, access, settings, read endpoints
  *   Parse/Budget/Store/Analysis/Review/InventoryRules/InventoryCheck/Labor use no
  *   Apps Script services,
- *   so tests/ runs them in Node against sample exports. Index.html pulls in
- *   QuestionsScript.html, InventoryView.html, InventoryScript.html,
- *   LaborView.html and LaborScript.html with include().
+ *   so tests/ runs them in Node against sample exports. Index.html is the
+ *   page shell; each tab is a <Tab>View.html template and a <Tab>Script.html
+ *   mixin (Pnl, Budget, Upload, Inventory, Labor), plus SettingsView.html and
+ *   QuestionsScript.html, all pulled in with include().
  *
  * ACCESS
  *   Global admins (Script Properties, same list mechanism as the sibling
@@ -64,7 +65,7 @@ function doGet() {
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
-/** Index.html pulls in the inventory view and script with <?!= include('…') ?>. */
+/** Index.html pulls in each tab's view and script with <?!= include('…') ?>. */
 function include(name) {
   return HtmlService.createHtmlOutputFromFile(name).getContent();
 }

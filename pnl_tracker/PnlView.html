@@ -1,0 +1,290 @@
+<!-- ============ P&L REPORTS: PORTFOLIO, PERIOD REPORT, TRENDS (included by Index.html) ============ -->
+<!-- ============================== PORTFOLIO ============================== -->
+<template v-if="view === 'portfolio' && periods.length">
+  <div class="row">
+    <div>
+      <div class="muted">{{ portfolio ? portfolio.totals.properties + ' properties · ranked by operating income %' : '' }}</div>
+      <h1>Portfolio · {{ groupLabel(period, grouping) }} <span v-if="portfolioStage" :class="['badge', portfolioStage]">{{ stageLabel(portfolioStage) }}</span></h1>
+    </div>
+    <div class="controls no-print">
+      <div class="field"><label for="pf-group">Show</label>
+        <select id="pf-group" v-model="grouping" @change="setGrouping">
+          <option v-for="gr in GROUPINGS" :key="gr.key" :value="gr.key">{{ gr.label }}</option>
+        </select></div>
+      <div class="field"><label for="pf-period">{{ groupingNoun }}</label>
+        <select id="pf-period" v-model="period" @change="loadPortfolio">
+          <option v-for="o in periodOptions(periods)" :key="o.value" :value="o.value">{{ o.label }}</option>
+        </select></div>
+    </div>
+  </div>
+  <div v-if="loading.portfolio" class="muted"><span class="spin"></span>Loading…</div>
+  <template v-if="portfolio && !loading.portfolio">
+    <div class="banner warn" v-if="portfolioMissing">
+      {{ portfolioMissing }} of {{ portfolio.totals.properties }} properties are missing recurring lines this month
+      (for example the management fee or commission). Their operating income looks higher than it will once those post.
+    </div>
+    <div class="grid">
+      <div class="card stat"><div class="label">Operating income</div><div class="value">{{ money(portfolio.totals.oi) }}</div>
+        <div class="sub">{{ pct(portfolio.totals.oiPct) }} of sales</div></div>
+      <div class="card stat"><div class="label">Net sales</div><div class="value">{{ money(portfolio.totals.net) }}</div>
+        <div class="sub">{{ portfolio.totals.properties }} properties on file</div></div>
+      <div class="card stat"><div class="label">Prime cost %</div><div class="value">{{ pct(portfolio.totals.primePct) }}</div>
+        <div class="sub">Labor {{ pct(portfolio.totals.laborPct) }}</div></div>
+      <div class="card stat" v-if="grouping === 'month'"><div class="label">Flags</div><div class="value">{{ portfolioFlags }}</div>
+        <div class="sub">across {{ portfolio.totals.properties }} properties</div></div>
+      <div class="card stat" v-else><div class="label">Months covered</div><div class="value">{{ portfolio.months.length }}</div>
+        <div class="sub">{{ spanLabel(portfolio.months) }} · flags are in each month's report</div></div>
+    </div>
+    <div class="card flush">
+      <div class="head"><h2>Properties side by side</h2><span class="muted">Dashed line = portfolio {{ pct(portfolio.totals.oiPct) }} · select a row for its report</span></div>
+      <div class="scroll">
+        <table style="min-width:960px">
+          <thead><tr><th>Property</th><th>Net sales</th><th>Operating income</th><th style="text-align:left;width:24%">OI % of sales</th><th>{{ priorLabel }}</th>
+            <th>Prime %</th><th>Labor %</th><th>vs budget</th><th>vs last year</th><th>{{ grouping === 'month' ? 'Flags' : 'Months' }}</th></tr></thead>
+          <tbody>
+            <tr v-for="r in portfolio.rows" :key="r.code" :class="{ clickable: r.onFile }" @click="r.onFile && openReport(r.code, period)">
+              <td><b>{{ r.name }}</b> <span v-if="r.onFile && r.stage !== portfolioStage" :class="['badge', r.stage]">{{ stageLabel(r.stage) }}</span></td>
+              <template v-if="r.onFile">
+                <td>{{ money(r.net) }}</td>
+                <td><b>{{ money(r.oi) }}</b></td>
+                <td style="text-align:left"><div style="display:flex;gap:8px;align-items:center">
+                  <div class="bar" style="flex:1">
+                    <div class="fill" :style="{ width: barWidth(r.oiPct), background: r.oiPct < portfolio.totals.oiPct ? '#C9772E' : 'var(--brand)' }"></div>
+                    <div class="mark" :style="{ left: barWidth(portfolio.totals.oiPct) }"></div></div>
+                  <b style="min-width:48px;text-align:right">{{ pct(r.oiPct) }}</b></div></td>
+                <td class="muted">{{ pct(r.prevOiPct) }}</td>
+                <td>{{ pct(r.primePct) }}</td><td>{{ pct(r.laborPct) }}</td>
+                <td :class="cls(r.varBudgetOi)">{{ r.budgetOi == null ? '—' : signed(r.varBudgetOi) }}</td>
+                <td :class="cls(r.varLyOi)">{{ r.lyOi == null ? '—' : signed(r.varLyOi) }}</td>
+                <td v-if="grouping === 'month'"><span v-if="r.flags" class="bad"><b>{{ r.flags }}</b></span><span v-else class="muted">0</span>
+                  <span v-if="r.missing" class="muted"> · {{ r.missing }} missing</span></td>
+                <td v-else :class="{ muted: r.months === portfolio.months.length }">{{ r.months }} of {{ portfolio.months.length }}</td>
+              </template>
+              <td v-else colspan="9" class="muted" style="text-align:left">No data for this {{ grouping === 'month' ? 'month' : 'period' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </template>
+</template>
+
+<!-- ============================== PERIOD REPORT ============================== -->
+<template v-if="view === 'report' && periods.length">
+  <div class="row no-print">
+    <div class="controls">
+      <div class="field"><label for="rp-prop">Property</label>
+        <select id="rp-prop" v-model="property" @change="loadReport">
+          <option v-for="p in activeProperties" :key="p.code" :value="p.code">{{ p.name }}</option>
+        </select></div>
+      <div class="field"><label for="rp-group">Show</label>
+        <select id="rp-group" v-model="grouping" @change="setGrouping">
+          <option v-for="gr in GROUPINGS" :key="gr.key" :value="gr.key">{{ gr.label }}</option>
+        </select></div>
+      <div class="field"><label for="rp-period">{{ groupingNoun }}</label>
+        <select id="rp-period" v-model="period" @change="loadReport">
+          <option v-for="o in periodOptions(periodsFor(property))" :key="o.value" :value="o.value">{{ o.label }}</option>
+        </select></div>
+    </div>
+    <div class="controls">
+      <button v-if="pnlQs" @click="qsCopy(pnlQs)">Copy the questions ({{ qsPickedItems(pnlQs).length }})</button>
+      <button class="ghost" @click="printPage" :disabled="!report">Print / save as PDF</button>
+    </div>
+  </div>
+  <div v-if="loading.report" class="muted"><span class="spin"></span>Loading…</div>
+  <div v-else-if="reportError" class="banner warn">{{ reportError }}</div>
+  <template v-if="report && !loading.report">
+    <div>
+      <div class="muted">{{ stageSentence(report) }}</div>
+      <h1>{{ propertyName(report.property) }} · {{ reportGrouped ? groupLabel(report.period, report.grouping) : monthLabel(report.period) }} <span :class="['badge', report.stage]">{{ stageLabel(report.stage) }}</span></h1>
+    </div>
+    <question-overview :set="pnlQs"></question-overview>
+
+    <div class="banner info" v-if="report.stage === 'mtd' && reportGrouped">
+      {{ monthLabel(report.months[report.months.length - 1]) }} is month to date through {{ dayLabel(report.asOf) }}. Its budget and last year
+      are cut to {{ pct(report.fraction * 100) }} of the month, so every column covers the same days.
+    </div>
+    <div class="banner info" v-else-if="report.stage === 'mtd'">
+      Month to date through {{ dayLabel(report.asOf) }}. Budget is shown for {{ pct(report.fraction * 100) }} of the month.
+      Only food, beverage and hourly labor are judged now; the rest posts at close.
+    </div>
+    <div class="banner warn" v-if="report.missing.length">
+      <b>{{ report.stage === 'settled' ? 'Missing' : 'Not posted yet' }}:</b>
+      <span v-for="(m, i) in report.missing" :key="m.key">{{ i ? ', ' : ' ' }}{{ m.key }} {{ m.name }} (expected about {{ money(m.expected) }})</span>.
+      <template v-if="report.headline.ifMissingPosted != null"> If they post, operating income would be about <b>{{ money(report.headline.ifMissingPosted) }}</b>.</template>
+    </div>
+
+    <div class="row" style="align-items:stretch">
+      <div class="hero" style="flex:1 1 340px">
+        <div class="label">Operating income</div>
+        <div><span class="value">{{ money(report.headline.operatingIncome) }}</span> <span style="color:#C9CED6">{{ pct(report.headline.operatingIncomePct) }} of sales</span></div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px 18px">
+          <span v-if="report.headline.budget != null">Budget {{ money(report.headline.budget) }} ({{ pct(report.headline.budgetPct) }}) ·
+            <b :class="report.headline.operatingIncome >= report.headline.budget ? 'good' : 'bad'">{{ signed(report.headline.operatingIncome - report.headline.budget) }}</b></span>
+          <span v-if="report.headline.ly != null">{{ lyLabel(report) }} {{ money(report.headline.ly) }} ({{ pct(report.headline.lyPct) }}) ·
+            <b :class="report.headline.operatingIncome >= report.headline.ly ? 'good' : 'bad'">{{ signed(report.headline.operatingIncome - report.headline.ly) }}</b></span>
+        </div>
+        <div class="warn" v-if="report.headline.ifMissingPosted != null">With the missing lines posted: about {{ money(report.headline.ifMissingPosted) }}.</div>
+      </div>
+      <div class="grid" style="flex:999 1 560px">
+        <div class="card stat" v-for="k in report.kpis" :key="k.label">
+          <div class="label">{{ k.label }}</div>
+          <div class="value">{{ k.isPct ? pct(k.actual) : money(k.actual) }}</div>
+          <div class="sub">Budget {{ k.budget == null ? '—' : (k.isPct ? pct(k.budget) : money(k.budget)) }} · LY {{ k.ly == null ? '—' : (k.isPct ? pct(k.ly) : money(k.ly)) }}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" v-if="!reportGrouped && (report.flags.length || report.stage !== 'mtd')">
+      <div class="row" style="margin-bottom:12px">
+        <h2>Flags · {{ activeFlags.length }}</h2>
+        <span class="muted">Worse than budget by {{ money(rules.minDollar) }} and {{ pct(rules.minPct * 100, 0) }}, or above the normal range (last 12 months as % of sales)</span>
+      </div>
+      <p v-if="!report.flags.length" class="muted">Nothing flagged this month.</p>
+      <div class="grid wide">
+        <div v-for="f in report.flags" :key="f.key" :class="['flag-card', { tagged: f.tagged }]">
+          <div class="row" style="align-items:baseline">
+            <b><qs-dot :set="pnlQs" :id="'f' + f.key"></qs-dot>{{ f.key }} {{ f.name }}</b>
+            <span class="bad" style="font-weight:700">{{ money(f.actual) }}</span>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <span :class="['badge', f.type]">{{ flagTypeLabel(f.type) }}</span>
+            <span v-if="f.tagged" class="badge timing">Tagged: timing</span>
+            <span class="muted">{{ f.reason }}</span>
+          </div>
+          <template v-if="f.drivers">
+            <div class="muted">Sub-accounts vs {{ f.drivers.basis }}</div>
+            <div class="driver" v-for="d in f.drivers.lines" :key="d.code">
+              <span>{{ d.code }} {{ d.name }}<br><span class="muted">{{ money(d.actual) }} vs {{ money(d.ref) }}</span></span>
+              <b class="bad">{{ signed(-d.worseBy) }}</b>
+            </div>
+            <div class="driver" v-if="f.drivers.offset">
+              <span>{{ f.drivers.offset.code }} {{ f.drivers.offset.name }} (offset)<br><span class="muted">{{ money(f.drivers.offset.actual) }} vs {{ money(f.drivers.offset.ref) }}</span></span>
+              <b class="good">{{ signed(-f.drivers.offset.worseBy) }}</b>
+            </div>
+          </template>
+          <div v-if="boot.isAdmin" class="no-print">
+            <button class="small ghost" @click="toggleTiming(f)">{{ f.tagged ? 'Remove timing tag' : 'Tag as timing / accrual' }}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card flush">
+      <div class="head"><h2>Profit &amp; loss</h2>
+        <span class="muted"><span class="good"><b>Blue</b></span> = better · <span class="bad"><b>orange</b></span> = worse · <span class="qs-dot-legend"></span> in the questions (click a circle to add or leave out)</span></div>
+      <div class="pl-scroll">
+        <table :style="{ minWidth: (lineColWidth + (reportGrouped ? 6 : 8) * 100) + 'px' }">
+          <thead><tr>
+            <th class="line-col" :style="lineColStyle">Line
+              <span class="col-resize no-print" :class="{ dragging: resizing }" role="separator" aria-orientation="vertical" tabindex="0"
+                :aria-valuenow="lineColWidth" :aria-valuemin="LINE_COL_MIN" :aria-valuemax="LINE_COL_MAX" aria-label="Resize the line column"
+                title="Drag to resize · double-click to reset" @pointerdown="startResize" @dblclick="resetLineCol" @keydown="keyResize"></span></th>
+            <th>Actual</th><th>% sales</th><th>Budget</th><th>vs budget</th><th>{{ lyLabel(report) }}{{ report.lyProrated ? ' (pro-rated)' : '' }}</th><th>vs LY</th>
+            <template v-if="!reportGrouped"><th>3 months vs budget</th><th>Year to date vs budget</th></template></tr></thead>
+          <tbody>
+            <template v-for="r in reportRows" :key="r.id">
+              <tr v-if="r.head" class="sec"><td :colspan="reportGrouped ? 7 : 9"><span class="sec-label">{{ r.head }}</span></td></tr>
+              <tr v-else :class="{ total: r.kind === 'sectionTotal' || (r.kind === 'computed' && r.key !== 'OPERATING_INCOME'), key: r.key === 'OPERATING_INCOME' }">
+                <td class="line-col" :style="lineColStyle" :class="{ indent: r.kind === 'line' || r.kind === 'group', indent2: r.kind === 'sub' }">
+                  {{ lineLabel(r) }}<span v-if="r.flag" class="mark-word">flagged</span><span v-if="r.missing" class="mark-word">missing</span>
+                  <qs-dot :set="pnlQs" :id="pnlRowId(r)"></qs-dot>
+                </td>
+                <td>{{ money(r.actual) }}</td>
+                <td class="muted" :title="'% of ' + r.pctOf">{{ pct(r.pct) }}</td>
+                <td>{{ r.budget == null ? '—' : money(r.budget) }}</td>
+                <td :class="cls(r.varBudget)">{{ r.varBudget == null ? '—' : signed(r.varBudget) }}</td>
+                <td class="muted">{{ r.ly == null ? '—' : money(r.ly) }}</td>
+                <td :class="cls(r.varLy)">{{ r.varLy == null ? '—' : signed(r.varLy) }}</td>
+                <template v-if="!reportGrouped">
+                  <td :class="cls(r.three && r.three.variance)">{{ r.three && r.three.variance != null ? signed(r.three.variance) : '—' }}</td>
+                  <td :class="cls(r.ytd && r.ytd.variance)">{{ r.ytd && r.ytd.variance != null ? signed(r.ytd.variance) : '—' }}</td>
+                </template>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      <div class="muted" style="padding:10px 16px 0">% sales: cost of sales lines are a % of their own sales, as in R365 (food cost of food sales; liquor, beer, wine and NA beverage cost of theirs; 5185 of beer, wine &amp; liquor sales together). Total cost of sales and every other line are a % of net sales.</div>
+      <div class="muted" style="padding:10px 16px" v-if="reportGrouped">
+        Totals add up {{ report.months.length }} month{{ report.months.length === 1 ? '' : 's' }} on file ({{ spanLabel(report.months) }}); budget covers the same months<template v-if="!report.hasBudget"> (not shown: a month has no budget)</template>
+        and last year the same months a year earlier<template v-if="!report.hasLastYear"> (not shown: a month is not on file)</template>. Flags and notes are kept per month.</div>
+      <div class="muted" style="padding:10px 16px" v-else>
+        Year to date covers {{ report.ytdMonths.length }} month{{ report.ytdMonths.length === 1 ? '' : 's' }} on file<template v-if="!report.threeMonths">; 3-month figures need the two prior months on file</template>.</div>
+    </div>
+
+    <div class="card" v-if="!reportGrouped">
+      <h2 style="margin-bottom:8px">Manager notes</h2>
+      <template v-if="boot.isAdmin">
+        <label for="note" class="muted">Saved with this month and printed with the report</label>
+        <textarea id="note" v-model="noteDraft"></textarea>
+        <div class="no-print" style="margin-top:8px"><button class="ghost" @click="saveNote" :disabled="noteDraft === report.note">Save note</button></div>
+      </template>
+      <p v-else>{{ report.note || 'No notes.' }}</p>
+    </div>
+  </template>
+</template>
+
+<!-- ============================== TRENDS ============================== -->
+<template v-if="view === 'trends' && periods.length">
+  <div class="row">
+    <h1>Trends · {{ trendProperty === 'ALL' ? 'All properties' : propertyName(trendProperty) }}</h1>
+    <div class="controls">
+      <div class="field"><label for="tr-prop">Property</label>
+        <select id="tr-prop" v-model="trendProperty" @change="loadTrends">
+          <option value="ALL">All properties</option>
+          <option v-for="p in activeProperties" :key="p.code" :value="p.code">{{ p.name }}</option>
+        </select></div>
+      <div class="field"><label for="tr-key">Line</label>
+        <select id="tr-key" v-model="trendKey" @change="loadTrends">
+          <option v-for="k in TREND_KEYS" :key="k.key" :value="k.key">{{ k.label }}</option>
+        </select></div>
+      <div class="field"><label for="tr-end">Ending</label>
+        <select id="tr-end" v-model="period" @change="loadTrends">
+          <option v-for="p in periods" :key="p" :value="p">{{ monthLabel(p) }}</option>
+        </select></div>
+    </div>
+  </div>
+  <div v-if="loading.trends" class="muted"><span class="spin"></span>Loading…</div>
+  <template v-if="chart && !loading.trends">
+    <div class="card">
+      <h2 style="margin-bottom:8px">{{ chart.label }} · last 24 months</h2>
+      <svg v-bind="{ viewBox: '0 0 ' + chart.w + ' ' + chart.h }" :style="{ width: '100%', aspectRatio: chart.w + ' / ' + chart.h, display: 'block' }" role="img" :aria-label="chart.label + ' by month, actual against budget and last year'">
+        <g v-for="g in chart.grid" :key="g.y">
+          <line :x1="chart.left" :x2="chart.w - 10" :y1="g.y" :y2="g.y" stroke="#EDEDE8"></line>
+          <text :x="chart.left - 6" :y="g.y + 4" font-size="11" fill="#5A6069" text-anchor="end">{{ g.label }}</text>
+        </g>
+        <polyline v-if="chart.ly" :points="chart.ly" fill="none" stroke="#B7BCC3" stroke-width="2"></polyline>
+        <polyline v-if="chart.budget" :points="chart.budget" fill="none" stroke="#5A6069" stroke-width="1.5" stroke-dasharray="5 4"></polyline>
+        <polyline v-for="(seg, i) in chart.actualSegments" :key="'s' + i" :points="seg" fill="none" stroke="#1F5FAD" stroke-width="2.5"></polyline>
+        <g v-for="p in chart.dots" :key="p.period">
+          <circle :cx="p.x" :cy="p.y" r="4.5" :fill="p.final ? '#1F5FAD' : '#fff'" stroke="#1F5FAD" stroke-width="2"><title>{{ monthLabel(p.period) }}: {{ chart.isPct ? pct(p.v) : money(p.v) }}{{ p.final ? '' : ' (' + stageLabel(p.stage) + ')' }}</title></circle>
+        </g>
+        <text v-for="m in chart.xLabels" :key="m.x" :x="m.x" :y="chart.h - 6" font-size="11" fill="#5A6069" text-anchor="middle">{{ m.label }}</text>
+      </svg>
+      <div class="muted" style="display:flex;flex-wrap:wrap;gap:14px">
+        <span><b class="good">●</b> actual (hollow = month to date or preliminary)</span><span>- - budget</span><span style="color:#8A9099">— same month last year</span>
+      </div>
+    </div>
+    <div class="card flush">
+      <div class="head"><h2>Last 12 months</h2><span class="muted">Actual, with variance to budget underneath where a budget exists</span></div>
+      <div class="scroll">
+        <table style="min-width:1000px">
+          <thead><tr><th>Line</th><th v-for="p in matrixPeriods" :key="p">{{ monthLabel(p, true) }}</th></tr></thead>
+          <tbody>
+            <tr v-for="t in matrix" :key="t.key">
+              <td><b>{{ t.label }}</b></td>
+              <td v-for="c in t.cells" :key="c.period">
+                <template v-if="c.actual == null"><span class="muted">—</span></template>
+                <template v-else>
+                  <div :style="{ fontWeight: c.final ? 700 : 400, fontStyle: c.final ? 'normal' : 'italic' }">{{ t.isPct ? pct(c.actual) : money(c.actual / 1000) + 'k' }}</div>
+                  <div v-if="c.delta != null" :class="cls(c.delta)" style="font-size:11px">{{ t.isPct ? signedPts(c.delta) : signed(c.delta / 1000) + 'k' }}</div>
+                </template>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </template>
+</template>
