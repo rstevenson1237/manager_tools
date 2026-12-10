@@ -1,4 +1,4 @@
-# Beverage menu audit: R365 ⇄ Toast (proposal)
+# Beverage menu audit: R365 ⇄ Toast
 
 A new tab in the P&L Tracker. Each restaurant has **one beverage data set**:
 what the bar stocks (R365 inventory), what it sells (Toast), the recipes that
@@ -14,8 +14,10 @@ It replaces the *Liquor Cost Guidelines* workbook (one per property, built in
 Google Sheets). Its pricing rules, property lists and import formats carry
 over unchanged (section 4).
 
-This is the plan. Nothing is built yet. An example report built from the
-Maximon files is described in section 9.
+Built as the **Menu audit** tab (section 11). The audit is run at regional
+level: the region keeps each property's data set current, runs the report,
+and sends each operator the list of changes to make. Section 9 describes the
+report built from the Maximon files.
 
 ---
 
@@ -41,7 +43,7 @@ is an import, the report produces the import file (section 6).
 | Part | Upload | Columns used | What it gives the audit |
 |---|---|---|---|
 | **Inventory items** | R365 *Variance Details* (or the count export) | Item Name, Unit of Measure, Current $ Cost, Current Qty, Item Category 1–3; Actual and Theoretical when present | What is stocked, bottle cost and size, on hand, usage |
-| **Toast items** | Toast *Menu Item Export* | Name, Base Price, Archived, Modifier, Created Date | What can be rung in, at what price |
+| **Toast items** | Toast *Menu Item Export* | Name, Base Price, Archived, Modifier, Created Date | What can be rung in, at what price. Toast never deletes an item, so the export is the whole history: **archived items and modifiers are dropped as the file is read**, and only live items are kept. Base Price is what the guest pays for beverages. |
 | **R365 menu items** | R365 *Menu Items* | Name, Is Recipe Assigned, Recipe, Category 1–3 | Which Toast item deducts which recipe |
 | **Guidelines** | Edited in the app; imported once from the property's *Liquor Cost Guidelines* workbook | Section 4 | Pour size, pricing rules, property lists |
 | **New product requests** | Entered in the app | Item, format, price, vendor, status | Products asked for, so their arrival can be followed through |
@@ -111,6 +113,11 @@ The workbook's *Guidelines* tab becomes the property's settings:
 | 1 oz / 3 oz offered | Per item (the workbook's tick boxes), plus whatever Toast already sells |
 | Unit sizes | Oz per bottle for each R365 unit (1 L = 33.8, 750 ml = 25.4 …) |
 
+**Wine and beer** are priced too, each at its own cost %, rounded up to the
+dollar: wine by the bottle (30%) and by the glass (25%, 5 oz), beer by the
+bottle or can (25%) and on draft (22%, 16 oz). These starting percentages are
+placeholders: set each property's own in **Guidelines**.
+
 The upcharges and classic cocktail prices on the same tab are kept with the
 guidelines but not audited yet.
 
@@ -134,7 +141,7 @@ Worked example. A 1 L bottle at $30 is $0.89 an oz. $0.89 ÷ 17% is $5.23,
 rounded up to $6, which is also the rail. The 1 oz is $6, the 2 oz $12, the
 3 oz $18.
 
-Every pour more than $1 away from its guideline price is flagged, with the
+Every pour more than $1 (the setting *Flag prices this far off*) away from its guideline price is flagged, with the
 cost per oz, the rule used, the price, the guideline, the gap and the pour
 cost %.
 
@@ -166,18 +173,24 @@ cost %.
 The workbook builds two kinds of import from its audit. The app produces
 the same files, for the items the report selects:
 
-- **Toast batch price update** (one file per size): Category 1–3, Name,
+- **Toast batch file for new items** (one file per size): Category 1–3, Name,
   Price, POS Name, Kitchen Name, Description, Calories, SKU, PLU. Name is the
   inventory item (plus ` 1oz` / ` 3oz`); POS and kitchen names drop the
   category prefix and add the size (`Aperol 2oz`). Price is the guideline
-  price. For: missing pours (check 3), and price corrections (check 2) once
-  accepted.
+  price. For: missing pours (check 3) only. The batch file does not change
+  the price of an item Toast already has.
+- **Toast change list for the operator** (text): price changes (current →
+  guideline), duplicates and 86'd items to archive, names to fix, and the
+  items in the batch file, grouped by category. Prices of existing items
+  are changed by hand in Toast, so this is the list the region sends to the
+  operator.
 - **R365 menu item update**: Name (`Maximon - AMARO Aperol`), Recipe
   (`MI AMARO Aperol 2oz`), Category 1–3. For: Toast items with no recipe or
-  the wrong one (checks 5 and 6).
+  the wrong one (checks 5 and 6). Downloaded as .csv and sent to the
+  procurement office, which imports it into the central database.
 
-Price corrections are chosen, not automatic: the report has a tick per row,
-and only the ticked rows go into the file.
+Corrections are chosen, not automatic: the report has a tick per row, and
+only the ticked rows go into the files and the operator's change list.
 
 ## 7. The report
 
@@ -247,30 +260,30 @@ Answered by the workbook:
 - Ingredient-only items: the ignore list.
 - Saving: one data set per restaurant, kept current, with change call-outs.
 
+Answered by the region:
+
+1. **High value rounding** to the next $100 an oz is intended.
+2. **Flag** prices $1 or more off the guideline (a setting; it can change).
+3. **Cost change call-out:** 10% and $0.50 a bottle (settings).
+4. **Wine and beer** prices are checked, at their own percentages (section 4).
+   The starting percentages are placeholders to confirm per property.
+5. **Grouping:** by check, then category.
+6. **Toast batch file** creates new items only; it does not change the
+   price of an existing item. Price changes go on the operator's change
+   list and are made by hand.
+7. **R365 menu item file** is downloaded as .csv and sent to the
+   procurement office for import into the central database.
+8. **Base Price** is used for all beverages.
+9. **Who:** the audit is run at regional level. Admins and inventory
+   reviewers keep the data set and guidelines current; viewers read the
+   report. Operators receive the change list.
+10. **Toast history:** archived items and modifiers are dropped as the
+    export is read.
+
 Still open:
 
-1. **High value rounding.** The workbook rounds the price per oz up to the
-   next **$100** (a $231 result becomes $300 an oz). Intended, or should it
-   be the next $5 or $10?
-2. **How far off before a flag.** $1, as above? 200 of the 323 Maximon
-   flags are within $2.
-3. **Cost change call-out.** 10% or more, as above, and a minimum in
-   dollars per bottle?
-4. **Wine and beer.** Check prices too, with their own targets (bottle wine
-   %, glass %, draft)? The workbook covers liquor only. The example checks
-   their links and conflicts, not their prices.
-5. **Grouping.** By check then category (the example), by category then
-   check, or both?
-6. **Price corrections in Toast.** Does the batch price update file also
-   update existing items' prices, or only create new ones?
-7. **Recipes.** Does the R365 menu item update create the `MI … 2oz`
-   recipes, or must they exist already? Can R365 export recipe ingredients
-   (recipe, item, quantity)? That would make the recipe link exact.
-8. **Menu-specific prices.** Does any property price by Toast menu? If so,
-   *Base Price* is not what the guest pays, and the Toast export needs the
-   menu column.
-9. **Who keeps the data set current.** Admins only, or inventory reviewers
-   and beverage managers too? Who may edit the guidelines?
+- Can R365 export recipe ingredients (recipe, item, quantity)? That would
+  make the recipe link exact instead of read from the recipe name.
 
 ## 11. Build plan
 
@@ -280,7 +293,7 @@ Built like the inventory check and the labor review:
 |---|---|
 | `MenuAudit.gs` | Reads each part, compares a new upload with the one on file, matches names, runs the checks, builds the report and the import files. No Apps Script services, so it is tested in Node. |
 | `MenuAuditApi.gs` | Endpoints: preview and save a part, edit the guidelines and requests, confirm a match, the report, the import files. |
-| `MenuAuditView.html`, `MenuAuditScript.html` | The tab: Data, Report, Guidelines, Requests. |
+| `MenuAuditView.html`, `MenuAuditScript.html` | The tab: Report, Data, Guidelines, Requests, Changes. |
 | `tests/menu_audit_tests.js` | Made-up sample files covering each check and each call-out. Real exports are never committed. |
 
 New tabs in the data workbook, added by running `setup()` once more. Each
@@ -289,7 +302,8 @@ holds every property, one row per item:
 | Tab | Holds |
 |---|---|
 | `Bev Items` | The latest inventory items per property |
-| `Bev Toast` | The latest Toast items (live and archived) per property |
+| `Bev Toast` | The latest live Toast items per property (archived items and modifiers are dropped) |
+| `Bev Parts` | One row per upload: property, part, file, date, who, rows |
 | `Bev Menu Items` | The latest beverage R365 menu items and their recipes per property |
 | `Bev Guidelines` | Settings and lists per property |
 | `Bev Requests` | New product requests and their status |
@@ -299,10 +313,6 @@ holds every property, one row per item:
 An upload replaces that property's rows in its tab and adds its call-outs to
 `Bev Changes`. For ten properties this is about 30,000 rows in all.
 
-Order of work:
-
-1. Reading each part, the guidelines import from the workbook, and the
-   comparison with the version on file, with tests.
-2. Matching and the checks, run against the Maximon files locally.
-3. The tab: Data with call-outs, Report, Guidelines, Requests.
-4. The import files.
+All four steps are built: reading and comparing each part, matching and
+the checks, the tab, and the import files. Run against the Maximon files
+locally, the audit takes well under a second.

@@ -1,0 +1,260 @@
+<!-- ============================== MENU AUDIT (included by Index.html) ============================== -->
+<template v-if="view === 'menu'">
+  <div class="row no-print">
+    <div class="subtabs" role="tablist" aria-label="Menu audit">
+      <button v-for="s in maSubViews" :key="s.key" role="tab" :aria-selected="ma.sub === s.key" :class="['subtab', { active: ma.sub === s.key }]" @click="maGo(s.key)">{{ s.label }}</button>
+    </div>
+    <div class="controls">
+      <div class="field"><label for="ma-prop">Property</label>
+        <select id="ma-prop" v-model="ma.property" @change="maPropertyChanged">
+          <option v-for="p in maProperties" :key="p.code" :value="p.code">{{ p.name }}</option>
+        </select></div>
+    </div>
+  </div>
+  <div v-if="ma.homeLoading && !ma.home" class="muted"><span class="spin"></span>Loading…</div>
+  <div v-if="ma.error" class="banner warn">{{ ma.error }}</div>
+
+  <!-- ------------------------------ REPORT ------------------------------ -->
+  <template v-if="ma.sub === 'report' && ma.home">
+    <div class="row">
+      <div>
+        <div class="muted">R365 inventory, Toast and the recipes that connect them, priced by the property's guidelines</div>
+        <h1>{{ maPropName(ma.property) }} · beverage menu audit</h1>
+      </div>
+      <div class="controls no-print" v-if="maAudit">
+        <button class="ghost" @click="maCopy(maOperatorText())">Copy Toast changes</button>
+        <button class="ghost" @click="maDownloadOperator">Toast changes (.txt)</button>
+        <button class="ghost" v-for="(rows, size) in maToastBatch" :key="size" @click="maDownloadToast(size)">Toast new items {{ size }} oz ({{ rows.length }})</button>
+        <button class="ghost" @click="maDownloadMi" :disabled="!maMiRows.length">R365 menu items ({{ maMiRows.length }})</button>
+        <button class="ghost" @click="printPage">Print / PDF</button>
+      </div>
+    </div>
+    <div v-if="ma.repLoading" class="muted"><span class="spin"></span>Running the audit…</div>
+    <template v-else-if="ma.rep">
+      <div class="card" style="display:flex;flex-wrap:wrap;gap:8px 22px;font-size:13px">
+        <span v-for="p in ['inventory','toast','menu','guidelines']" :key="p">
+          <b>{{ ma.rep.partLabels[p] }}</b>
+          <template v-if="ma.rep.parts[p]"> {{ maDay(ma.rep.parts[p].at) }} <span class="muted">({{ maPartAge(ma.rep.parts[p]) }} days)</span></template>
+          <span v-else class="bad"> not uploaded</span>
+        </span>
+        <span v-if="maAudit" class="muted">Pour {{ maAudit.settings.pour }} oz · {{ Math.round(maAudit.settings.cogs * 100) }}% · rail ${{ maAudit.settings.rail }} · high value over ${{ maAudit.settings.hvCost }}/oz at {{ Math.round(maAudit.settings.hvPct * 100) }}% · allocated {{ Math.round(maAudit.settings.allocPct * 100) }}%</span>
+      </div>
+      <div v-if="ma.rep.missing.length" class="banner warn">Not uploaded yet: {{ ma.rep.missing.map(p => ma.rep.partLabels[p]).join(', ') }}. The audit needs all three exports; <button class="link" @click="maGo('data')">upload them</button>.</div>
+      <div v-if="!ma.rep.guidelinesOnFile" class="banner warn">No guidelines on file for this property: the defaults are used. <button class="link" @click="maGo('data')">Import the Liquor Cost Guidelines workbook</button>.</div>
+      <div v-if="ma.rep.spreadDays > 14" class="banner warn">The exports are {{ ma.rep.spreadDays }} days apart. Upload the older ones again so they describe the same moment.</div>
+
+      <div class="card" v-if="maChangeGroups.length">
+        <h2>Since the last update</h2>
+        <div v-for="g in maChangeGroups" :key="g.part" style="margin-top:10px">
+          <div class="muted"><b>{{ g.label }}</b> · {{ g.rows.length }} change{{ g.rows.length === 1 ? '' : 's' }}</div>
+          <ul class="checks" style="margin-top:4px">
+            <li v-for="(c, i) in g.rows.slice(0, ma.open['chg|' + g.part] ? 1000 : 12)" :key="i"><span class="badge spike">{{ c.kind }}</span> <span>{{ c.item }}<span class="muted" v-if="c.before || c.after"> {{ c.before || '—' }} → {{ c.after || '—' }}</span><span class="muted" v-if="c.detail"> · {{ c.detail }}</span></span></li>
+          </ul>
+          <button v-if="g.rows.length > 12 && !ma.open['chg|' + g.part]" class="link small no-print" @click="ma.open = Object.assign({}, ma.open, { ['chg|' + g.part]: true })">Show all {{ g.rows.length }}</button>
+        </div>
+      </div>
+
+      <template v-if="maAudit">
+        <div class="grid">
+          <div class="card stat"><div class="label">Beverage items</div><div class="value">{{ maAudit.totals.items }}</div><div class="sub">${{ money(maAudit.totals.value) }} on hand</div></div>
+          <div class="card stat"><div class="label">Live Toast beverage items</div><div class="value">{{ maAudit.totals.pours }}</div><div class="sub">archived items and modifiers left out</div></div>
+          <div class="card stat"><div class="label">Recipes linked</div><div class="value">{{ maAudit.totals.linkedRecipes }}</div><div class="sub">of {{ maAudit.totals.recipes }} recipes</div></div>
+          <a v-for="s in maSections" :key="s.key" class="card stat" :href="'#ma-' + s.key" style="text-decoration:none;color:inherit">
+            <div class="label">{{ s.title }}</div><div class="value" :class="{ bad: s.rows.length && s.key !== 'requests' && s.key !== 'suggest' }">{{ s.rows.length }}</div></a>
+        </div>
+
+        <div v-for="s in maSections" :key="s.key" :id="'ma-' + s.key" class="card flush" v-show="s.rows.length">
+          <div class="head">
+            <h2>{{ s.title }} <span class="muted">({{ s.rows.length }})</span></h2>
+            <span><span class="badge settled">{{ s.owner }}</span> <button class="ghost small no-print" @click="maCopy(maSectionText(s))">Copy as text</button></span>
+          </div>
+          <div class="muted" style="padding:8px 16px 0">{{ s.why }}<template v-if="s.tick"> Untick a row to leave it out of the files and the Toast change list.</template></div>
+          <details v-for="(g, gi) in s.groups" :key="g.group" :open="maGroupOpen(s.key, g.group, gi)" @toggle="maSetOpen(s.key, g.group, $event)" style="padding:0 16px">
+            <summary style="cursor:pointer;padding:8px 0;font-weight:600">{{ g.group }} <span class="muted">{{ g.rows.length }}</span></summary>
+            <div class="scroll">
+              <table class="ma-table">
+                <thead><tr><th v-if="s.tick" class="no-print"></th><th v-for="hd in MA_HEADS[s.key]" :key="hd">{{ hd }}</th></tr></thead>
+                <tbody>
+                  <tr v-for="r in g.rows" :key="r.id" :class="{ 'ma-off': s.tick && !maTicked(r) }">
+                    <td v-if="s.tick" class="no-print"><input type="checkbox" :checked="maTicked(r)" @change="maToggle(r)" :aria-label="'Include ' + (r.toast || r.item)"></td>
+                    <td v-for="(cell, ci) in maCells(s.key, r)" :key="ci">
+                      <template v-if="s.key === 'suggest' && ci === 3"><button v-if="maCanEdit" class="small no-print" @click="maConfirm(r)">Confirm</button></template>
+                      <span v-else :class="cell.cls">{{ cell.t }}</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+      </template>
+    </template>
+  </template>
+
+  <!-- ------------------------------ DATA ------------------------------ -->
+  <template v-if="ma.sub === 'data' && ma.home">
+    <div class="row"><h1>Data set</h1></div>
+    <div class="card flush">
+      <div class="head"><h2>What is on file</h2><span class="muted">The latest upload of each part, per property</span></div>
+      <div class="scroll">
+        <table class="ma-table">
+          <thead><tr><th>Property</th><th v-for="p in ['inventory','toast','menu','guidelines']" :key="p">{{ ma.home.partLabels[p] }}</th><th>Open requests</th></tr></thead>
+          <tbody>
+            <tr v-for="p in maProperties" :key="p.code" class="clickable" @click="ma.property = p.code; maPropertyChanged()" :class="{ 'ma-sel': p.code === ma.property }">
+              <td><b>{{ p.name }}</b></td>
+              <td v-for="part in ['inventory','toast','menu','guidelines']" :key="part">
+                <template v-if="p.parts[part]">{{ maDay(p.parts[part].at) }}<div class="muted">{{ p.parts[part].rows }} rows · {{ p.parts[part].by }}</div></template>
+                <span v-else class="muted">—</span></td>
+              <td>{{ p.openRequests || '' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div v-if="!maCanEdit" class="banner info">Only an administrator or an inventory reviewer can upload.</div>
+    <template v-else>
+      <div class="card" style="display:flex;flex-direction:column;gap:12px">
+        <h2>Upload exports for {{ maPropName(ma.property) }}</h2>
+        <p class="muted" style="margin:0">Any of: the R365 <b>Variance Details</b> (inventory), the Toast <b>Menu Item Export</b>, the R365 <b>Menu Items</b> export. Each file is recognised by its columns
+          and compared with the version on file. Toast never deletes items, so archived items and modifiers are left out as the file is read. Saving replaces that part for this property.</p>
+        <label class="drop" for="ma-files"><b>Choose CSV files</b><br><span class="muted">one or more, for {{ maPropName(ma.property) }}</span>
+          <input id="ma-files" type="file" accept=".csv" multiple @change="maOnFiles"></label>
+        <div v-for="f in ma.up.files" :key="f.id" class="card" style="padding:12px">
+          <div class="row"><b>{{ f.fileName }}</b><button v-if="f.stage !== 'saving'" class="link small" @click="maDropFile(f)" :aria-label="'Drop ' + f.fileName">×</button></div>
+          <span v-if="f.stage === 'reading'" class="muted"><span class="spin"></span>Checking…</span>
+          <span v-else-if="f.stage === 'saving'" class="muted"><span class="spin"></span>Saving…</span>
+          <span v-else-if="f.stage === 'error'" class="bad">{{ f.error }}</span>
+          <template v-if="f.preview && f.stage !== 'error'">
+            <div><b>{{ f.preview.partLabel }}</b> · {{ f.preview.rows }} items<template v-if="f.preview.part === 'toast'"> live ({{ f.preview.extra.archived }} archived and {{ f.preview.extra.modifiers }} modifiers left out of {{ f.preview.extra.total }})</template>
+              <template v-if="f.preview.part === 'menu'"> · names start "{{ f.preview.extra.prefix }} - "</template></div>
+            <div class="muted" v-if="f.preview.onFile">Replaces {{ f.preview.onFile.file }} ({{ maDay(f.preview.onFile.at) }}, {{ f.preview.before }} items).</div>
+            <div v-for="w in f.preview.warnings" :key="w" class="bad">{{ w }}</div>
+            <div v-if="f.preview.changeCounts.first" class="muted">First upload of this part.</div>
+            <template v-else>
+              <div><span v-for="(n, k) in f.preview.changeCounts" :key="k" class="badge spike" style="margin-right:4px">{{ n }} {{ k }}</span>
+                <span v-if="!Object.keys(f.preview.changeCounts).length" class="muted">No changes since the version on file.</span></div>
+              <ul class="checks" style="margin-top:6px" v-if="f.preview.changes.length">
+                <li v-for="(c, i) in f.preview.changes.slice(0, f.showAll ? 400 : 10)" :key="i">{{ maChangeLine(c) }}</li>
+              </ul>
+              <button v-if="f.preview.changes.length > 10 && !f.showAll" class="link small" @click="f.showAll = true">Show all {{ f.preview.changes.length + f.preview.moreChanges }}</button>
+            </template>
+            <div v-if="f.stage === 'saved'"><b class="good">✓ Saved.</b></div>
+          </template>
+        </div>
+        <div class="controls" v-if="ma.up.files.length">
+          <button @click="maCommitAll" :disabled="ma.up.saving || !ma.up.files.some(f => f.stage === 'preview')">{{ ma.up.saving ? 'Saving…' : 'Save' }}</button>
+          <button class="ghost" @click="ma.up.files = ma.up.files.filter(f => f.stage !== 'saved')" :disabled="ma.up.saving">Clear saved files</button>
+          <button class="ghost" @click="maGo('report')">Open the report</button>
+        </div>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:12px">
+        <h2>Import the Liquor Cost Guidelines workbook</h2>
+        <p class="muted" style="margin:0">Reads the Guidelines tab (pour, percentages, rail, allocated list, set prices, upcharges, unit sizes, ignore list), the Deletes tab (86 list, do not use)
+          and the 1 oz / 3 oz tick boxes on the Audit tab. Replaces the guidelines on file for {{ maPropName(ma.property) }}; every difference is recorded.</p>
+        <div class="controls">
+          <div class="field"><label for="ma-wb">Workbook (.xlsx)</label><input id="ma-wb" type="file" accept=".xlsx" @change="maOnWorkbook"></div>
+          <div class="field"><label for="ma-wbid">or its Google Sheet ID / link</label><input id="ma-wbid" type="text" v-model="ma.gw.sheetId" style="min-width:300px"></div>
+          <button @click="maPreviewWorkbook" :disabled="ma.gw.loading || (!ma.gw.file && !ma.gw.sheetId)">{{ ma.gw.loading ? 'Reading…' : 'Read it' }}</button>
+        </div>
+        <template v-if="ma.gw.preview">
+          <div><b>{{ ma.gw.preview.source }}</b><template v-if="ma.gw.preview.property"> · property "{{ ma.gw.preview.property }}"</template></div>
+          <div v-if="ma.gw.preview.property && ma.gw.preview.property.toLowerCase() !== maPropName(ma.property).toLowerCase()" class="banner warn">The workbook is for "{{ ma.gw.preview.property }}"; you are saving it to {{ maPropName(ma.property) }}.</div>
+          <div class="muted">Pour {{ ma.gw.preview.guidelines.settings.pour }} oz · {{ Math.round(ma.gw.preview.guidelines.settings.cogs * 100) }}% · rail ${{ ma.gw.preview.guidelines.settings.rail }} ·
+            <span v-for="(n, l) in ma.gw.preview.sizes" :key="l" v-show="n">{{ n }} {{ l }} · </span></div>
+          <div v-for="w in ma.gw.preview.warnings" :key="w" class="bad">{{ w }}</div>
+          <ul class="checks" v-if="ma.gw.preview.onFile"><li v-for="(c, i) in ma.gw.preview.changes.slice(0, 30)" :key="i">{{ maChangeLine(c) }}</li>
+            <li v-if="!ma.gw.preview.changes.length" class="muted">Same as the guidelines on file.</li></ul>
+          <div class="controls"><button @click="maSaveWorkbook" :disabled="ma.gw.saving">{{ ma.gw.saving ? 'Saving…' : 'Save the guidelines' }}</button>
+            <button class="ghost" @click="ma.gw.preview = null">Cancel</button></div>
+        </template>
+      </div>
+    </template>
+  </template>
+
+  <!-- ------------------------------ GUIDELINES ------------------------------ -->
+  <template v-if="ma.sub === 'guidelines' && ma.home">
+    <div class="row"><h1>Guidelines · {{ maPropName(ma.property) }}</h1>
+      <div class="controls no-print" v-if="ma.gl && ma.gl.canEdit"><button @click="maSaveGuidelines" :disabled="ma.glSaving">{{ ma.glSaving ? 'Saving…' : 'Save' }}</button></div></div>
+    <div v-if="!ma.gl" class="muted"><span class="spin"></span>Loading…</div>
+    <template v-else>
+      <div v-if="!ma.gl.onFile" class="banner warn">Nothing on file for this property yet: these are the defaults. Import the workbook on the Data tab, or edit and save.</div>
+      <div class="card">
+        <h2>Settings</h2>
+        <div class="grid" style="margin-top:10px">
+          <div class="field" v-for="(v, k) in ma.gl.defaults" :key="k"><label :for="'ma-s-' + k">{{ MA_SETTING_LABELS[k] || k }}<template v-if="MA_PCT_SETTINGS.indexOf(k) !== -1"> (%)</template></label>
+            <input :id="'ma-s-' + k" :type="k === 'r365Prefix' ? 'text' : 'number'" step="any" :value="maSettingValue(k)" @change="maSetSetting(k, $event)" :disabled="!ma.gl.canEdit"></div>
+        </div>
+        <p class="muted">Liquor price per oz: the set price; allocated items at the allocated %; above the high-value cost at the high-value %, rounded up to the high-value step;
+          otherwise the cost % rounded up to the dollar, never under the rail ÷ the standard pour. Each pour is the price per oz × its oz.
+          Wine and beer: bottle, glass (wine glass oz) and draft (draft oz) at their own %, rounded up to the dollar.</p>
+      </div>
+      <div class="grid wide">
+        <div class="card" v-for="l in maGlLists" :key="l">
+          <h2>{{ ma.gl.listLabels[l] }} <span class="muted">({{ String(ma.glText[l] || '').split('\n').filter(x => x.trim()).length }})</span></h2>
+          <div class="muted" style="margin:4px 0">One per line, exactly as the R365 item name<template v-if="maValued(l)">, then " = " and the {{ l === 'unit' ? 'oz' : l === 'set' ? 'price per oz' : 'price' }}</template>.</div>
+          <textarea v-model="ma.glText[l]" rows="8" :disabled="!ma.gl.canEdit" :aria-label="ma.gl.listLabels[l]"></textarea>
+        </div>
+      </div>
+    </template>
+  </template>
+
+  <!-- ------------------------------ REQUESTS ------------------------------ -->
+  <template v-if="ma.sub === 'requests' && ma.home">
+    <div class="row"><h1>New product requests · {{ maPropName(ma.property) }}</h1></div>
+    <div class="card" v-if="maCanEdit" style="display:flex;flex-direction:column;gap:10px">
+      <h2>Request a product</h2>
+      <div class="controls">
+        <div class="field"><label for="ma-q-item">Product</label><input id="ma-q-item" type="text" v-model="ma.req.form.item" style="min-width:260px"></div>
+        <div class="field"><label for="ma-q-fmt">Format</label><input id="ma-q-fmt" type="text" v-model="ma.req.form.format" placeholder="BTL (750 ML)"></div>
+        <div class="field"><label for="ma-q-price">Price ($)</label><input id="ma-q-price" type="number" step="any" v-model="ma.req.form.price" style="width:100px"></div>
+        <div class="field"><label for="ma-q-vendor">Vendor</label><input id="ma-q-vendor" type="text" v-model="ma.req.form.vendor"></div>
+        <div class="field"><label for="ma-q-r365">R365 name (once known)</label><input id="ma-q-r365" type="text" v-model="ma.req.form.r365Name" style="min-width:220px"></div>
+        <div class="field"><label for="ma-q-notes">Notes</label><input id="ma-q-notes" type="text" v-model="ma.req.form.notes"></div>
+        <button @click="maSaveRequest()" :disabled="ma.req.saving || !ma.req.form.item.trim()">Add</button>
+      </div>
+    </div>
+    <div v-if="ma.repLoading" class="muted"><span class="spin"></span>Loading…</div>
+    <div class="card flush" v-else-if="ma.rep">
+      <div class="head"><h2>Requests</h2><span class="muted">Each open request is followed automatically: in R365, in Toast, with a recipe</span></div>
+      <div v-if="!(ma.rep.requests || []).length" class="empty">No requests for this property.</div>
+      <div class="scroll" v-else>
+        <table class="ma-table">
+          <thead><tr><th>Product</th><th>Format</th><th>Price</th><th>Vendor</th><th>R365 name</th><th>Requested</th><th>Status</th><th>Where it is</th><th class="no-print"></th></tr></thead>
+          <tbody>
+            <tr v-for="q in ma.rep.requests" :key="q.id">
+              <td><b>{{ q.item }}</b><div class="muted" v-if="q.notes">{{ q.notes }}</div></td><td>{{ q.format }}</td><td>{{ q.price === '' ? '' : '$' + q.price }}</td><td>{{ q.vendor }}</td>
+              <td>{{ q.r365Name }}</td><td>{{ maDay(q.requestedAt) }}<div class="muted">{{ q.requestedBy }}</div></td>
+              <td><select v-if="maCanEdit" :value="q.status" @change="maSaveRequest(Object.assign({}, q, { status: $event.target.value }))" :aria-label="'Status of ' + q.item">
+                  <option v-for="st in ma.rep.statuses" :key="st" :value="st">{{ st }}</option></select><span v-else>{{ q.status }}</span></td>
+              <td>{{ (maRequests().filter(r => r.id2 === q.id)[0] || {}).stage || '' }}</td>
+              <td class="no-print"><button v-if="maCanEdit" class="link small" @click="maRemoveRequest({ id2: q.id, item: q.item })" :aria-label="'Delete ' + q.item">×</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </template>
+
+  <!-- ------------------------------ CHANGES ------------------------------ -->
+  <template v-if="ma.sub === 'changes' && ma.home">
+    <div class="row"><h1>Changes · {{ maPropName(ma.property) }}</h1>
+      <div class="controls no-print">
+        <div class="field"><label for="ma-ch-part">Part</label><select id="ma-ch-part" v-model="ma.changesPart"><option value="">All</option>
+          <option v-for="(l, p) in ma.home.partLabels" :key="p" :value="p">{{ l }}</option></select></div>
+        <button class="ghost" @click="maCopy(maChangesText())">Copy as text</button>
+      </div></div>
+    <div v-if="!ma.changes" class="muted"><span class="spin"></span>Loading…</div>
+    <div v-else-if="!maChangesShown().length" class="card empty">No changes recorded yet. The first upload of each part sets it up; later uploads are compared with it.</div>
+    <div class="card flush" v-else>
+      <div class="scroll">
+        <table class="ma-table">
+          <thead><tr><th>Date</th><th>Part</th><th>Change</th><th>Item</th><th>Before</th><th>After</th><th>Detail</th><th>By</th></tr></thead>
+          <tbody><tr v-for="(c, i) in maChangesShown()" :key="i"><td>{{ maDay(c.at) }}</td><td>{{ ma.home.partLabels[c.part] || c.part }}</td><td><span class="badge spike">{{ c.kind }}</span></td>
+            <td>{{ c.item }}</td><td class="muted">{{ c.before }}</td><td>{{ c.after }}</td><td class="muted">{{ c.detail }}</td><td class="muted">{{ c.by }}</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </template>
+</template>

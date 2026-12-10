@@ -22,8 +22,12 @@
  *     Labor.gs     the weekly sales and labor review: reads R365's Labor Actual
  *                  vs Scheduled export, dashboard rows, the week report
  *     LaborApi.gs  labor endpoints (upload, dashboard, week report, job codes)
+ *     MenuAudit.gs the beverage menu audit: reads R365 inventory, Toast and
+ *                  R365 menu item exports, the liquor cost guidelines, change
+ *                  call-outs, the checks, the import files
+ *     MenuAuditApi.gs  menu audit endpoints (data set, guidelines, report)
  *     Code.gs      this file: setup, access, settings, read endpoints
- *   Parse/Budget/Store/Analysis/Review/InventoryRules/InventoryCheck/Labor use no
+ *   Parse/Budget/Store/Analysis/Review/InventoryRules/InventoryCheck/Labor/MenuAudit use no
  *   Apps Script services,
  *   so tests/ runs them in Node against sample exports. Index.html is the
  *   page shell; each tab is a <Tab>View.html template and a <Tab>Script.html
@@ -46,7 +50,10 @@ const DEFAULT_GLOBAL_ADMINS = ['robert.stevenson@atlasrestaurantgroup.com'];
 /** Columns kept as plain text so Sheets never turns '2026-10' or '7312.1' into a date or number. */
 const TEXT_COLUMNS = { actuals: [1, 2, 3, 10], detail: [1, 2, 3, 4], budget: [2, 4], tags: [1, 2, 3], uploads: [1],
   invChecks: [1, 2, 3, 4, 5, 6, 7, 18], invFlags: [1, 2, 3, 4, 5, 6, 16, 17, 18],
-  laborWeeks: [1, 2, 3, 4, 5, 16, 17, 18, 19], laborJobs: [1, 2, 3], laborItems: [1, 2, 3, 4, 5, 6, 11] };
+  laborWeeks: [1, 2, 3, 4, 5, 16, 17, 18, 19], laborJobs: [1, 2, 3], laborItems: [1, 2, 3, 4, 5, 6, 11],
+  bevItems: [1, 2, 3, 6, 7, 8], bevToast: [1, 2, 3, 5], bevMenu: [1, 2, 3, 4, 5, 6], bevGuide: [1, 2, 3],
+  bevParts: [1, 2, 3, 4, 5, 7, 8], bevChanges: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], bevRequests: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
+  bevMatches: [1, 2, 3, 4, 5, 6] };
 
 const CONFIG_SHEET_NAME = '_Config';
 const CONFIG_ROWS = [
