@@ -507,6 +507,9 @@ keeps each property's data, runs the report and sends each operator the
 list of changes to make. The full design, with the pricing rule and every
 check, is in [`MENU_AUDIT_PLAN.md`](MENU_AUDIT_PLAN.md).
 
+An audit of every module against the live data, with storage, loading and
+trend recommendations, is in [`DATA_AUDIT.md`](DATA_AUDIT.md).
+
 ### The list
 
 Each property has one list: the beverage items (Item Category 1 Liquor,
