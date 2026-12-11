@@ -18,7 +18,7 @@
   <template v-if="ma.sub === 'report' && ma.home">
     <div class="row">
       <div>
-        <div class="muted">Each beverage item in R365 inventory: is it linked to a recipe, is it in Toast under its own name, and is the price on the guideline</div>
+        <div class="muted">Each beverage item in R365 inventory: is it linked to a recipe, is it in Toast under the right name, and is the price on the guideline</div>
         <h1>{{ maPropName(ma.property) }} · beverage menu audit</h1>
       </div>
       <div class="controls no-print" v-if="maAudit">
@@ -42,12 +42,12 @@
       <div v-if="!maAudit" class="banner warn">No inventory on file for this property. <button class="link" @click="maGo('data')">Upload the R365 inventory export</button>, then the Toast and R365 menu item exports.</div>
       <div v-else-if="ma.rep.missing.length" class="banner warn">Not uploaded yet: {{ ma.rep.missing.map(p => ma.rep.partLabels[p]).join(', ') }}. Until then every item shows as needing it. <button class="link" @click="maGo('data')">Upload</button>.</div>
       <div v-if="ma.rep.stale.length" class="banner warn">{{ ma.rep.stale.map(p => ma.rep.partLabels[p]).join(' and ') }} was uploaded before the latest inventory: items new since then show as needing updating until it is uploaded again.</div>
-      <div v-if="!ma.rep.guidelinesOnFile" class="banner warn">No guidelines on file for this property: the defaults are used. <button class="link" @click="maGo('data')">Import the Liquor Cost Guidelines workbook</button>.</div>
+      <div v-if="!ma.rep.guidelinesOnFile" class="banner warn">No guidelines on file for this property: the defaults are used. <button class="link" @click="maGo('guidelines')">Set them in Guidelines</button>.</div>
 
       <template v-if="maAudit">
         <div class="grid">
           <div class="card stat"><div class="label">Beverage items</div><div class="value">{{ maAudit.totals.items }}</div><div class="sub">${{ money(maAudit.totals.value) }} on hand</div></div>
-          <div class="card stat"><div class="label">In Toast</div><div class="value">{{ maAudit.totals.toastOk }}</div><div class="sub">named exactly as the item</div></div>
+          <div class="card stat"><div class="label">In Toast</div><div class="value">{{ maAudit.totals.toastOk }}</div><div class="sub">under the right name</div></div>
           <div class="card stat"><div class="label">Recipe linked</div><div class="value">{{ maAudit.totals.linked }}</div><div class="sub">of {{ maAudit.totals.items }} items</div></div>
           <a v-for="s in maSections" :key="s.key" class="card stat" :href="'#ma-' + s.key" style="text-decoration:none;color:inherit">
             <div class="label">{{ s.title }}</div><div class="value" :class="{ bad: s.rows.length && s.key !== 'requests' }">{{ s.rows.length }}</div></a>
@@ -94,7 +94,7 @@
         <span class="muted">Set by the uploads<template v-if="maCanEdit">; change a flag here when it is fixed before the next upload</template></span></div>
       <div class="scroll">
         <table class="ma-table">
-          <thead><tr><th>Inventory item</th><th>Category</th><th>Unit</th><th>Cost</th><th>On hand</th><th>Recipe linked</th><th>Toast</th><th>Toast price</th></tr></thead>
+          <thead><tr><th>Inventory item</th><th>Category</th><th>Unit</th><th>Cost</th><th>On hand</th><th>Recipe linked</th><th>Toast</th><th>Toast button</th><th>Toast price</th></tr></thead>
           <tbody>
             <tr v-for="i in maItemsShown" :key="i.name">
               <td><b>{{ i.name }}</b></td><td class="muted">{{ i.cat2 || i.cat1 }}</td><td class="muted">{{ i.uom }}</td><td>${{ i.cost.toFixed(2) }}</td><td>{{ qty(i.qty) }}</td>
@@ -104,6 +104,7 @@
               <td><select v-if="maCanEdit" :value="i.toast" :disabled="ma.items.saving[i.name]" @change="maSetItem(i, { toast: $event.target.value })" :aria-label="'Toast: ' + i.name">
                   <option value="OK">OK</option><option value="Needs update">Needs update</option></select>
                 <span v-else :class="i.toast === 'OK' ? 'good' : 'bad'">{{ i.toast }}</span></td>
+              <td class="muted">{{ i.toast === 'OK' ? (i.button || 'set by hand') : '' }}</td>
               <td><input v-if="maCanEdit && i.toast === 'OK'" type="number" step="any" min="0" style="width:80px" :value="i.price" :disabled="ma.items.saving[i.name]"
                   @change="maSetItem(i, { price: $event.target.value })" :aria-label="'Toast price: ' + i.name">
                 <span v-else>{{ i.toast === 'OK' && i.price !== '' ? '$' + i.price : '—' }}</span></td>
@@ -141,7 +142,8 @@
       <div class="card" style="display:flex;flex-direction:column;gap:12px">
         <h2>Upload exports for {{ maPropName(ma.property) }}</h2>
         <p class="muted" style="margin:0">The R365 <b>Variance Details</b> (inventory) sets the list of beverage items: items still stocked keep their flags, new ones start as needing a recipe link and a Toast update.
-          The Toast <b>Menu Item Export</b> marks each item OK, with its price, when a live button is named exactly as the item, and Needs update otherwise.
+          The Toast <b>Menu Item Export</b> marks each item OK, with the button's name and price, when a live button is named for it, and Needs update otherwise:
+          liquor exactly as the item, wine <b>BTL</b> or <b>GLS</b> + the item, beer <b>BTL</b> or <b>CAN</b> + the item without BEER (drafts exactly as the item).
           The R365 <b>Menu Items</b> export marks each item linked when an assigned recipe is named for it. Neither of those two files is kept. Each file is recognised by its columns; the inventory is saved first.</p>
         <label class="drop" for="ma-files"><b>Choose CSV files</b><br><span class="muted">one or more, for {{ maPropName(ma.property) }}</span>
           <input id="ma-files" type="file" accept=".csv" multiple @change="maOnFiles"></label>
@@ -175,28 +177,6 @@
           <button class="ghost" @click="maGo('report')">Open the report</button>
         </div>
       </div>
-
-      <div class="card" style="display:flex;flex-direction:column;gap:12px">
-        <h2>Import the Liquor Cost Guidelines workbook</h2>
-        <p class="muted" style="margin:0">Reads the Guidelines tab (pour, percentages, rail, allocated list, set prices, upcharges, unit sizes, ignore list), the Deletes tab (86 list, do not use)
-          and the 1 oz / 3 oz tick boxes on the Audit tab. Replaces the guidelines on file for {{ maPropName(ma.property) }}.</p>
-        <div class="controls">
-          <div class="field"><label for="ma-wb">Workbook (.xlsx)</label><input id="ma-wb" type="file" accept=".xlsx" @change="maOnWorkbook"></div>
-          <div class="field"><label for="ma-wbid">or its Google Sheet ID / link</label><input id="ma-wbid" type="text" v-model="ma.gw.sheetId" style="min-width:300px"></div>
-          <button @click="maPreviewWorkbook" :disabled="ma.gw.loading || (!ma.gw.file && !ma.gw.sheetId)">{{ ma.gw.loading ? 'Reading…' : 'Read it' }}</button>
-        </div>
-        <template v-if="ma.gw.preview">
-          <div><b>{{ ma.gw.preview.source }}</b><template v-if="ma.gw.preview.property"> · property "{{ ma.gw.preview.property }}"</template></div>
-          <div v-if="ma.gw.preview.property && ma.gw.preview.property.toLowerCase() !== maPropName(ma.property).toLowerCase()" class="banner warn">The workbook is for "{{ ma.gw.preview.property }}"; you are saving it to {{ maPropName(ma.property) }}.</div>
-          <div class="muted">Pour {{ ma.gw.preview.guidelines.settings.pour }} oz · {{ Math.round(ma.gw.preview.guidelines.settings.cogs * 100) }}% · rail ${{ ma.gw.preview.guidelines.settings.rail }} ·
-            <span v-for="(n, l) in ma.gw.preview.sizes" :key="l" v-show="n">{{ n }} {{ l }} · </span></div>
-          <div v-for="w in ma.gw.preview.warnings" :key="w" class="bad">{{ w }}</div>
-          <ul class="checks" v-if="ma.gw.preview.onFile"><li v-for="(c, i) in ma.gw.preview.changes.slice(0, 30)" :key="i">{{ maChangeLine(c) }}</li>
-            <li v-if="!ma.gw.preview.changes.length" class="muted">Same as the guidelines on file.</li></ul>
-          <div class="controls"><button @click="maSaveWorkbook" :disabled="ma.gw.saving">{{ ma.gw.saving ? 'Saving…' : 'Save the guidelines' }}</button>
-            <button class="ghost" @click="ma.gw.preview = null">Cancel</button></div>
-        </template>
-      </div>
     </template>
   </template>
 
@@ -206,7 +186,7 @@
       <div class="controls no-print" v-if="ma.gl && ma.gl.canEdit"><button @click="maSaveGuidelines" :disabled="ma.glSaving">{{ ma.glSaving ? 'Saving…' : 'Save' }}</button></div></div>
     <div v-if="!ma.gl" class="muted"><span class="spin"></span>Loading…</div>
     <template v-else>
-      <div v-if="!ma.gl.onFile" class="banner warn">Nothing on file for this property yet: these are the defaults. Import the workbook on the Data tab, or edit and save.</div>
+      <div v-if="!ma.gl.onFile" class="banner warn">Nothing on file for this property yet: these are the defaults. Edit them and save.</div>
       <div class="card">
         <h2>Settings</h2>
         <div class="grid" style="margin-top:10px">

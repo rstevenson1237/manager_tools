@@ -1,7 +1,7 @@
 /*
  * Made-up exports for the menu audit tests: an R365 Variance Details
  * inventory, a Toast Menu Item Export, an R365 Menu Items export and the
- * values of a Liquor Cost Guidelines workbook. Every check has at least one
+ * property's guidelines. Every check has at least one
  * item here. Nothing is real.
  */
 const csv = rows => rows.map(r => r.map(v => {
@@ -53,9 +53,9 @@ const TOAST = [
   ['12', 'TEQ Old Stock', 14, '2/10/2025'],               // 86 list, sold through, still live
   ['13', 'RUM No Recipe', 12, '2/10/2025'],
   ['14', 'SCOTCH Used Untracked', 22, '2/10/2025'],       // 2 oz at $2/oz → $12/oz → $24: under
-  ['15', 'RED Sample Malbec', 50, '2/10/2025'],           // bottle: on the guideline
-  ['16', 'GL Sample Malbec', 14, '2/10/2025'],
-  ['17', 'BEER Sample Lager', 7, '2/10/2025'],            // over: $6
+  ['15', 'BTL RED Sample Malbec', 50, '2/10/2025'],       // wine: BTL + the item, the bottle, on the guideline
+  ['16', 'GLS RED Sample Malbec', 14, '2/10/2025'],       // the glass: the bottle button is recorded first
+  ['17', 'BTL Sample Lager', 7, '2/10/2025'],             // beer: BTL + the item without BEER; over: $6
   ['18', 'DRAFT Sample IPA', 8, '2/10/2025'],
   ['20', 'Cazcanes Extra Anejo 2019 1oz', 30, '2/10/2025'], // named another way: TEQ Cazcanes Extra Anejo needs updating
   ['21', 'TACO PLATE', 14, '2/10/2025'],                  // food
@@ -93,21 +93,19 @@ function menuCsv(over, prefix) {
   return '﻿' + csv([MENU_HEAD].concat(rows));
 }
 
-/** The workbook's tabs as values, the way SpreadsheetApp returns them. */
-function workbookSheets() {
-  const G = [
-  ['Property', 'Sample'], ['Pour Size', 2], ['Cost Percentage', 0.17], ['Rail / Lower Range', 12],
-  ['Cost Percentage - High Value (> $25 oz)', 0.25], ['Cost Percentage - Allocated (sazerac)', 0.15],
-  ['BOUR Allocated 10yr', ''],
-  ['Cost Percentage - Set Price', ''], ['TEQ Set Anejo', 15], ['TEQ Old Stock', 7], ['Cocktail Upcharge', 3], ['Smoked Upcharge', 3],
-  ['Classic Cocktails', ''], ['Last Word', 18],
-  ['Unit Sizes - OZ', ''], ['BTL (1 L)', 33.8], ['BTL (750 ML)', 25.4],
-  ['Ignore List', ''], ['CORD Ingredient Only', '']
-  ];
-  const Deletes = [['86 list', '', '', '', 'DNU'], ['TEQ Old Stock', '', '', '', 'GIN Do Not Use']];
-  const Audit = [['1oz', '3oz', 'Category 1', 'Category 2', 'Category 3', 'Item'],
-    [true, false, 'Liquor', 'Vodka', '', 'VODKA Missing Toast'], [false, false, 'Liquor', 'Tequila', '', 'TEQ Alpha Blanco']];
-  return { Guidelines: G, Deletes: Deletes, Audit: Audit };
+/** The property's guidelines as saved in the app (the values of the Maximon workbook, with made-up lists). */
+function guidelines() {
+  return {
+    settings: { pour: 2, cogs: 0.17, rail: 12, hvCost: 25, hvPct: 0.25, allocPct: 0.15, r365Prefix: 'Sample' },
+    lists: {
+      allocated: { 'BOUR Allocated 10yr': true },
+      set: { 'TEQ Set Anejo': 15, 'TEQ Old Stock': 7 },
+      upcharge: { 'Cocktail Upcharge': 3 }, cocktail: { 'Last Word': 18 },
+      unit: { 'BTL (1 L)': 33.8, 'BTL (750 ML)': 25.4 },
+      ignore: { 'CORD Ingredient Only': true }, d86: { 'TEQ Old Stock': true }, dnu: { 'GIN Do Not Use': true },
+      offer1: { 'VODKA Missing Toast': true }, offer3: {}
+    }
+  };
 }
 
-module.exports = { INV, TOAST, MENU, inventoryCsv, toastCsv, menuCsv, workbookSheets };
+module.exports = { INV, TOAST, MENU, inventoryCsv, toastCsv, menuCsv, guidelines };

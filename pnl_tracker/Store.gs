@@ -35,8 +35,8 @@
  *            schedule, and one summary row. About 60 rows a property-week.
  *   Bev Audit     the beverage menu audit (MenuAudit.gs): one row per
  *            beverage item in each property's latest R365 inventory, with
- *            Recipe Linked (Yes / No), Toast (OK / Needs update) and the
- *            Toast price. The Toast and R365 menu item exports only set
+ *            Recipe Linked (Yes / No), Toast (OK / Needs update), and the
+ *            name and price of the Toast button. The Toast and R365 menu item exports only set
  *            these flags; they are not kept.
  *   Bev Guidelines, Bev Requests  pricing guidelines per property; new
  *            product requests.
@@ -66,7 +66,7 @@ const SHEETS = {
   laborItems: { name: 'Labor Items', headers: ['Week', 'Property', 'Section', 'Employee', 'Jobs', 'Group', 'Sched Hrs', 'Actual Hrs',
     'Hours', 'Amount', 'Detail'] },
   bevAudit: { name: 'Bev Audit', headers: ['Property', 'Item', 'UofM', 'Cost', 'Qty', 'Category 1', 'Category 2', 'Category 3',
-    'Recipe Linked', 'Toast', 'Toast Price'] },
+    'Recipe Linked', 'Toast', 'Toast Button', 'Toast Price'] },
   bevGuide: { name: 'Bev Guidelines', headers: ['Property', 'Kind', 'Name', 'Value'] },
   bevRequests: { name: 'Bev Requests', headers: ['Request ID', 'Property', 'Status', 'Item', 'Format', 'Price', 'Vendor', 'R365 Name',
     'Requested At', 'Requested By', 'Notes'] }

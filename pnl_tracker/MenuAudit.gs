@@ -8,22 +8,30 @@
  *   One row per beverage item in the R365 inventory export (Bev Audit), with:
  *   Recipe linked  Yes: an R365 menu item deducts it through its recipe.
  *                  No: it needs to be linked.
- *   Toast          OK: a live Toast button is named exactly as the item, and
- *                  its price is recorded. Needs update: there is no such
- *                  button (missing, or named some other way).
+ *   Toast          OK: a live Toast button is named for the item, and its
+ *                  name and price are recorded. Needs update: there is no
+ *                  such button (missing, or named some other way).
+ *
+ * THE TOAST NAME OF AN ITEM (maToastNames_)
+ *   liquor   the item name exactly: "TEQ Cimarron Blanco" (the standard pour)
+ *   wine     "BTL " + the item (the bottle), or "GLS " + the item (a glass)
+ *   beer     "BTL " or "CAN " + the item without its BEER prefix
+ *            ("BEER Pacifico" → "BTL Pacifico"), or the item name exactly
+ *            (drafts: "DRAFT Sample IPA")
+ *   Case and spacing aside, nothing else counts.
  *
  * THE THREE UPLOADS
  *   inventory   R365 Variance Details (or any R365 export with Item Name, Unit
  *               of Measure and a cost): replaces the list. Items still
  *               stocked keep their flags; new items start at No and Needs
  *               update.
- *   toast       Toast Menu Item Export: sets the Toast flag and price of
- *               every item. The file itself is not kept.
+ *   toast       Toast Menu Item Export: sets the Toast flag, button and
+ *               price of every item. The file itself is not kept.
  *   menu        R365 Menu Items: sets Recipe linked on every item. The file
  *               itself is not kept.
  *   A recipe is linked to an item by its name: "MI " + the item, then the
- *   size ("MI TEQ Cimarron Blanco 1oz"); wine recipes may put BTL or GL after
- *   "MI ".
+ *   size ("MI TEQ Cimarron Blanco 1oz"); wine recipes may put BTL, GLS or GL
+ *   after "MI ".
  ******************************************************************************/
 
 /** Item Category 1 values audited, and Category 2 values left out. */
@@ -185,7 +193,7 @@ function maParseMenu_(rows, prefixHint) {
 function maRecipeItemNames_(recipe) {
   let s = String(recipe || '').trim().replace(/^MI\s+/i, '').replace(/\s+\d+(?:\.\d+)?\s*oz$/i, '');
   const out = [maSame_(s)];
-  const m = s.match(/^(BTL|GL|GLS)\s+(.+)$/i);
+  const m = s.match(/^(BTL|GL|GLS|CAN)\s+(.+)$/i);
   if (m) out.push(maSame_(m[2]));
   return out;
 }
@@ -206,17 +214,30 @@ function maApplyInventory_(onFile, parsed) {
     const o = was[maSame_(p.name)];
     now[maSame_(p.name)] = true;
     if (o) kept++; else added.push(p.name);
-    return Object.assign({}, p, { recipe: o ? o.recipe : MA_NO, toast: o ? o.toast : MA_UPDATE, price: o ? o.price : '' });
+    return Object.assign({}, p, { recipe: o ? o.recipe : MA_NO, toast: o ? o.toast : MA_UPDATE, button: o ? o.button : '', price: o ? o.price : '' });
   });
   const dropped = (onFile || []).filter(function (o) { return !now[maSame_(o.name)]; }).map(function (o) { return o.name; });
   return { items: items, added: added, dropped: dropped, kept: kept };
 }
 
 /**
- * The Toast export applied to the list: an item is OK when a live button is
- * named exactly as it (case and spacing aside), and its price is recorded;
- * otherwise it needs updating. Where two live buttons share the name, the
- * newest one's price is used.
+ * The Toast names that count for an item, in order of preference (see the
+ * header): [{ name, fmt }], fmt 'POUR' | 'BTL' | 'GL' | 'EACH' | 'DRAFT'.
+ */
+function maToastNames_(it) {
+  const kind = MA_KINDS[it.cat1], name = String(it.name || '').trim();
+  if (kind === 'liquor') return [{ name: name, fmt: 'POUR' }];
+  if (kind === 'wine') return [{ name: 'BTL ' + name, fmt: 'BTL' }, { name: 'GLS ' + name, fmt: 'GL' }];
+  const draft = /keg/i.test(it.uom) || it.cat2 === 'Draft';
+  const bare = name.replace(/^BEER\s+/i, '');
+  return [{ name: name, fmt: draft ? 'DRAFT' : 'EACH' }, { name: 'BTL ' + bare, fmt: 'EACH' }, { name: 'CAN ' + bare, fmt: 'EACH' }];
+}
+
+/**
+ * The Toast export applied to the list: an item is OK when a live button
+ * carries one of its Toast names, and that button's name and price are
+ * recorded; otherwise it needs updating. Where two live buttons share the
+ * name, the newest one's price is used.
  * @return {{ items: [], ok: number, update: [names], changed: number }}
  */
 function maApplyToast_(onFile, toastItems) {
@@ -228,10 +249,10 @@ function maApplyToast_(onFile, toastItems) {
   const update = [];
   let ok = 0, changed = 0;
   const items = (onFile || []).map(function (i) {
-    const t = by[maSame_(i.name)];
-    const next = t ? { toast: MA_OK, price: t.price } : { toast: MA_UPDATE, price: '' };
-    if (t) ok++; else update.push(i.name);
-    if (next.toast !== i.toast || String(next.price) !== String(i.price)) changed++;
+    const hit = maToastNames_(i).map(function (n) { return by[maSame_(n.name)]; }).filter(Boolean)[0];
+    const next = hit ? { toast: MA_OK, button: hit.name, price: hit.price } : { toast: MA_UPDATE, button: '', price: '' };
+    if (hit) ok++; else update.push(i.name);
+    if (next.toast !== i.toast || next.button !== i.button || String(next.price) !== String(i.price)) changed++;
     return Object.assign({}, i, next);
   });
   return { items: items, ok: ok, update: update, changed: changed };
@@ -264,64 +285,6 @@ function maDefaultGuidelines_() {
   MA_LISTS.forEach(function (l) { lists[l] = {}; });
   Object.keys(MA_DEFAULT_UNITS).forEach(function (u) { lists.unit[u] = MA_DEFAULT_UNITS[u]; });
   return { settings: JSON.parse(JSON.stringify(MA_DEFAULT_SETTINGS)), lists: lists };
-}
-
-/**
- * The Liquor Cost Guidelines workbook, from its sheets' values:
- * { Guidelines: [][], Deletes: [][], Audit: [][] }. The Guidelines tab is a
- * column of labels with values beside them, in blocks: the settings, the
- * allocated list, "Cost Percentage - Set Price" (name, price per oz),
- * upcharges, "Classic Cocktails", "Unit Sizes - OZ", "Ignore List".
- */
-function maParseGuidelinesWorkbook_(sheets) {
-  const g = maDefaultGuidelines_();
-  const rows = (sheets.Guidelines || []).map(function (r) { return [String(r[0] == null ? '' : r[0]).trim(), r[1]]; });
-  if (!rows.length) throw new Error('The workbook has no Guidelines tab.');
-  const num = function (v) { const n = typeof v === 'number' ? v : Number(String(v).replace(/[$,%\s]/g, '')); return isFinite(n) ? n : null; };
-  const s = g.settings;
-  let block = '', property = '';
-  const warnings = [];
-  rows.forEach(function (r) {
-    const label = r[0], v = r[1], low = label.toLowerCase();
-    if (!label) return;
-    if (low === 'property') { property = String(v || '').trim(); return; }
-    if (low === 'pour size') { if (num(v)) s.pour = num(v); return; }
-    if (low === 'cost percentage') { if (num(v)) s.cogs = num(v); return; }
-    if (/^rail/.test(low)) { if (num(v)) s.rail = num(v); return; }
-    if (/^cost percentage - high value/.test(low)) {
-      if (num(v)) s.hvPct = num(v);
-      const m = label.match(/\$\s*(\d+(?:\.\d+)?)/); if (m) s.hvCost = Number(m[1]);
-      return;
-    }
-    if (/^cost percentage - allocated/.test(low)) { if (num(v)) s.allocPct = num(v); block = 'allocated'; return; }
-    if (/^cost percentage - set price/.test(low)) { block = 'set'; return; }
-    if (low === 'classic cocktails') { block = 'cocktail'; return; }
-    if (/^unit sizes/.test(low)) { block = 'unit'; g.lists.unit = {}; return; }
-    if (low === 'ignore list') { block = 'ignore'; return; }
-    if (block === 'allocated') { g.lists.allocated[label] = true; return; }
-    if (block === 'set') {
-      if (num(v) == null) { warnings.push('Set price for "' + label + '" is not a number; skipped.'); return; }
-      if (/upcharge/i.test(label)) { g.lists.upcharge[label] = num(v); return; }
-      g.lists.set[label] = num(v); return;
-    }
-    if (block === 'cocktail' && num(v) != null) { g.lists.cocktail[label] = num(v); return; }
-    if (block === 'unit' && num(v)) { g.lists.unit[label] = num(v); return; }
-    if (block === 'ignore') { g.lists.ignore[label] = true; return; }
-  });
-  (sheets.Deletes || []).slice(1).forEach(function (r) {
-    const a = String(r[0] == null ? '' : r[0]).trim(), e = String(r[4] == null ? '' : r[4]).trim();
-    if (a) g.lists.d86[a] = true;
-    if (e) g.lists.dnu[e] = true;
-  });
-  // Audit tab: A = 1oz tick box, B = 3oz tick box, F = item.
-  (sheets.Audit || []).slice(1).forEach(function (r) {
-    const item = String(r[5] == null ? '' : r[5]).trim();
-    if (!item) return;
-    if (r[0] === true || /^true$/i.test(String(r[0]))) g.lists.offer1[item] = true;
-    if (r[1] === true || /^true$/i.test(String(r[1]))) g.lists.offer3[item] = true;
-  });
-  if (property) s.r365Prefix = property;
-  return { guidelines: g, property: property, warnings: warnings };
 }
 
 /** Sheet rows ⇄ guidelines. Row: [property, kind, name, value]; kind 'setting' or a list name. */
@@ -465,13 +428,20 @@ function maDiffGuidelines_(before, after) {
 
 /* ================================================================ the audit */
 
-/** The pour a Toast button named exactly as the item sells: the standard pour, the bottle, each, or a draft. */
-function maStandardPour_(it, s) {
+/**
+ * The pour an item's Toast button sells, from the button's name (see
+ * maToastNames_): the standard pour, a wine bottle or glass, a beer each or
+ * draft. A button set by hand, with no name, is the item's first Toast name.
+ */
+function maButtonPour_(it, s) {
+  const names = maToastNames_(it);
+  const b = maSame_(it.button);
+  const fmt = (names.filter(function (n) { return maSame_(n.name) === b; })[0] || names[0]).fmt;
   const kind = MA_KINDS[it.cat1];
-  if (kind === 'liquor') return { kind: kind, fmt: 'POUR', oz: s.pour, label: s.pour + ' oz' };
-  if (kind === 'wine') return { kind: kind, fmt: 'BTL', oz: null, label: 'bottle' };
-  if (/keg/i.test(it.uom) || it.cat2 === 'Draft') return { kind: kind, fmt: 'DRAFT', oz: s.draftOz, label: s.draftOz + ' oz draft' };
-  return { kind: kind, fmt: 'EACH', oz: null, label: 'each' };
+  if (fmt === 'POUR') return { kind: kind, fmt: fmt, oz: s.pour, label: s.pour + ' oz' };
+  if (fmt === 'GL') return { kind: kind, fmt: fmt, oz: s.wineGlOz, label: s.wineGlOz + ' oz glass' };
+  if (fmt === 'DRAFT') return { kind: kind, fmt: fmt, oz: s.draftOz, label: s.draftOz + ' oz draft' };
+  return { kind: kind, fmt: fmt, oz: null, label: fmt === 'BTL' ? 'bottle' : 'each' };
 }
 
 /**
@@ -514,12 +484,12 @@ function maBuildAudit_(d) {
     else if (it.kind !== 'beer' && oz && it.cost / oz < 0.25) add('costUnit', { group: it.group, item: it.name, issue: 'Cost $' + it.cost.toFixed(2) + ' per ' + it.uom + ' looks too low ($' + (it.cost / oz).toFixed(2) + ' an oz)' });
     if (/\b375\b/.test(it.name) && oz && oz > 20) add('costUnit', { group: it.group, item: it.name, issue: 'Name says 375 ml but the unit is ' + it.uom });
     // price of the button on file
-    const pour = maStandardPour_(it, s);
+    const pour = maButtonPour_(it, s);
     const gp = maGuidePrice_(it, pour, g);
     if (inToast && it.price !== '' && it.price != null && gp) {
       const diff = maRound2_(Number(it.price) - gp.price);
       if (Math.abs(diff) >= s.tolerance) {
-        add('price', { group: it.group, item: it.name, kind: it.kind, pour: pour.label, price: Number(it.price), target: gp.price, basis: gp.basis,
+        add('price', { group: it.group, item: it.name, button: it.button || it.name, kind: it.kind, pour: pour.label, price: Number(it.price), target: gp.price, basis: gp.basis,
           diff: diff, dir: diff < 0 ? 'under' : 'over', unitCost: gp.cpo != null ? gp.cpo : gp.cost, costLabel: gp.cpo != null ? 'oz' : (pour.fmt === 'EACH' ? 'each' : 'bottle'),
           pourCost: gp.cost != null && it.price > 0 ? gp.cost / it.price : null });
       }
@@ -531,7 +501,7 @@ function maBuildAudit_(d) {
       return [s.pour].concat(L.offer1[it.name] ? [1] : []).concat(L.offer3[it.name] ? [3] : []);
     };
     if (!inToast) {
-      const row = add('toast', { group: it.group, item: it.name, qty: it.qty, value: value, onHand: it.qty > 0, target: gp ? gp.price : null, pour: pour.label, toastRows: [] });
+      const row = add('toast', { group: it.group, item: it.name, button: maToastNames_(it)[0].name, qty: it.qty, value: value, onHand: it.qty > 0, target: gp ? gp.price : null, pour: pour.label, toastRows: [] });
       if (it.kind === 'liquor' && it.qty > 0) {
         const per = maLiquorPerOz_(it, g);
         liquorRows().forEach(function (oz2) {
@@ -603,12 +573,12 @@ function maMenuItemCsv_(rows) {
 
 function maItemRow_(property, i) {
   return [property, i.name, i.uom, i.cost, i.qty, i.cat1, i.cat2, i.cat3, i.recipe === MA_YES ? MA_YES : MA_NO,
-    i.toast === MA_OK ? MA_OK : MA_UPDATE, i.toast === MA_OK && i.price !== '' && i.price != null ? i.price : ''];
+    i.toast === MA_OK ? MA_OK : MA_UPDATE, i.toast === MA_OK ? (i.button || '') : '', i.toast === MA_OK && i.price !== '' && i.price != null ? i.price : ''];
 }
 function maItemFromRow_(r) {
   return { name: String(r[1]), uom: String(r[2]), cost: Number(r[3]) || 0, qty: Number(r[4]) || 0, cat1: String(r[5]), cat2: String(r[6]), cat3: String(r[7]),
     recipe: String(r[8]) === MA_YES ? MA_YES : MA_NO, toast: String(r[9]) === MA_OK ? MA_OK : MA_UPDATE,
-    price: r[10] === '' || r[10] == null ? '' : Number(r[10]) };
+    button: String(r[9]) === MA_OK ? String(r[10] == null ? '' : r[10]) : '', price: r[11] === '' || r[11] == null ? '' : Number(r[11]) };
 }
 function maRequestRow_(q) { return [q.id, q.property, q.status, q.item, q.format, q.price === '' || q.price == null ? '' : q.price, q.vendor, q.r365Name, q.requestedAt, q.requestedBy, q.notes]; }
 function maRequestFromRow_(r) {

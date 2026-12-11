@@ -23,15 +23,18 @@ report built from the Maximon files.
 > inventory is the source of truth, and the audit keeps one sheet,
 > **Bev Audit**: one row per beverage inventory item, with two flags.
 > *Recipe linked* is Yes or No. *Toast* is OK, with the price of the live
-> button named exactly as the item, or Needs update. The Toast and R365
+> button named for the item, or Needs update. Toast names: liquor exactly as
+> the item; wine `BTL` or `GLS` + the item; beer `BTL` or `CAN` + the item
+> without `BEER`, or drafts exactly as the item. The Toast and R365
 > menu item exports only set those flags and are not kept. Gone with
 > them: the change call-outs (section 3), close-name matching (section 8),
 > and the checks that needed the full Toast or recipe data (conflicting
 > entries, wrong recipe, used but not deducted, naming clean-up). The
 > report now has: needs updating in Toast, needs a recipe link, Toast price
 > off the guideline, cost or unit problems, property lists, and requests.
-> The guidelines, pricing rule (section 4) and import files (section 6) are
-> unchanged. The rest of this document is the original design, kept for
+> The pricing rule (section 4) and import files (section 6) are unchanged.
+> The guidelines are edited in the app only: importing the workbook was
+> removed, since it was a one-off source for the design. The rest of this document is the original design, kept for
 > reference; the README describes what is built.
 
 ---

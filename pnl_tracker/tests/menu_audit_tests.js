@@ -25,12 +25,13 @@ const parse = text => h.parseCsv(text.replace(/^﻿/, ''));
 const inv = () => g.maParseInventory_(parse(S.inventoryCsv())).items;
 const toast = () => g.maParseToast_(parse(S.toastCsv())).items;
 const recipes = () => g.maParseMenu_(parse(S.menuCsv())).recipes;
-const guide = () => g.maParseGuidelinesWorkbook_(S.workbookSheets()).guidelines;
+const guide = () => g.maCleanGuidelines_(S.guidelines());
 /** The list after all three uploads, as the sheet would hold it. */
 const list = () => g.maApplyRecipes_(g.maApplyToast_(g.maApplyInventory_([], inv()).items, toast()).items, recipes()).items;
 const audit = over => g.maBuildAudit_(Object.assign({ property: 'TST1', items: list(), guidelines: guide() }, over || {}));
 const names = (rows, f) => rows.map(f || (r => r.item)).sort();
 const flags = items => { const o = {}; items.forEach(i => { o[i.name] = i.recipe + '/' + i.toast + (i.price !== '' ? ' $' + i.price : ''); }); return o; };
+const buttons = items => { const o = {}; items.forEach(i => { if (i.button) o[i.name] = i.button; }); return o; };
 
 /* ------------------------------------------------------------------ reading */
 console.log('Menu audit: reading the files');
@@ -70,21 +71,36 @@ console.log('Menu audit: the list');
 test('a first inventory: every item needs a recipe link and a Toast update', () => {
   const r = g.maApplyInventory_([], inv());
   same([r.items.length, r.added.length, r.dropped.length, r.kept], [18, 18, 0, 0]);
-  same(r.items[0], Object.assign({}, inv()[0], { recipe: 'No', toast: 'Needs update', price: '' }));
+  same(r.items[0], Object.assign({}, inv()[0], { recipe: 'No', toast: 'Needs update', button: '', price: '' }));
 });
 
 test('Toast: OK with its price when a live button has the exact name, otherwise Needs update', () => {
   const r = g.maApplyToast_(g.maApplyInventory_([], inv()).items, toast());
   same([r.ok, r.update.sort()], [12, ['CORD Ingredient Only', 'GIN Do Not Use', 'SHERRY Cheap', 'TEQ Cazcanes Extra Anejo', 'TEQ Weird Unit', 'VODKA Missing Toast']]);
   const f = flags(r.items);
-  same([f['TEQ Alpha Blanco'], f['VODKA Missing Toast'], f['TEQ Cazcanes Extra Anejo']], ['No/OK $12', 'No/Needs update', 'No/Needs update'],
+  same([f['TEQ Alpha Blanco'], f['VODKA Missing Toast'], f['TEQ Cazcanes Extra Anejo'], f['RED Sample Malbec'], f['BEER Sample Lager']],
+    ['No/OK $12', 'No/Needs update', 'No/Needs update', 'No/OK $50', 'No/OK $7'],
     'the newest of two same-named buttons; archived and other names do not count');
+  same([buttons(r.items)['RED Sample Malbec'], buttons(r.items)['BEER Sample Lager'], buttons(r.items)['TEQ Alpha Blanco']], ['BTL RED Sample Malbec', 'BTL Sample Lager', 'TEQ Alpha Blanco']);
+});
+
+test('Toast names: liquor exact, wine BTL or GLS + the item, beer BTL or CAN without BEER', () => {
+  const it = (name, cat1, cat2, uom) => ({ name: name, cat1: cat1, cat2: cat2 || '', uom: uom || '' });
+  same([g.maToastNames_(it('TEQ X', 'Liquor')), g.maToastNames_(it('RED Y', 'Wine')), g.maToastNames_(it('BEER Z', 'Beer', 'Bottle or Can', 'BTL')),
+    g.maToastNames_(it('DRAFT W', 'Beer', 'Draft', 'Keg 1/2 Barrel (15.5 GAL)'))].map(l => l.map(n => n.name + ' ' + n.fmt).join(', ')),
+    ['TEQ X POUR', 'BTL RED Y BTL, GLS RED Y GL', 'BEER Z EACH, BTL Z EACH, CAN Z EACH', 'DRAFT W DRAFT, BTL DRAFT W EACH, CAN DRAFT W EACH']);
+  const items = [it('RED Y', 'Wine', 'Spain', 'BTL (750 ML)'), it('BEER Z', 'Beer', 'Bottle or Can', 'CAN'), it('WHITE V', 'Wine'), it('TEQ X', 'Liquor')]
+    .map(i => Object.assign(i, { cost: 15, qty: 1, recipe: 'Yes', toast: 'Needs update', button: '', price: '' }));
+  const r = g.maApplyToast_(items, [{ name: 'GLS RED Y', price: 13 }, { name: 'CAN Z', price: 6 }, { name: 'WHITE V', price: 40 }, { name: 'teq  x', price: 12 }]);
+  same(r.items.map(i => i.toast + ' ' + i.button + ' ' + i.price), ['OK GLS RED Y 13', 'OK CAN Z 6', 'Needs update  ', 'OK teq  x 12'], 'a wine named as the item alone does not count');
+  same(g.maButtonPour_(r.items[0], guide().settings).label, '5 oz glass', 'a glass button is priced as a glass');
 });
 
 test('R365: linked when an assigned recipe is named for the item', () => {
   const r = g.maApplyRecipes_(g.maApplyInventory_([], inv()).items, recipes());
   same([r.linked, r.unlinked.sort()], [12, ['CORD Ingredient Only', 'RUM No Recipe', 'SHERRY Cheap', 'TEQ Cazcanes Extra Anejo', 'TEQ Weird Unit', 'VODKA Missing Toast']]);
   same(flags(r.items)['RED Sample Malbec'], 'Yes/Needs update', 'MI BTL RED … links the wine');
+  same(g.maRecipeItemNames_('MI CAN Y'), ['can y', 'y']);
 });
 
 test('a new inventory keeps the flags of items still stocked', () => {
@@ -104,17 +120,10 @@ test('list rows round-trip through the sheet', () => {
 /* ------------------------------------------------------------------ guidelines */
 console.log('Menu audit: guidelines');
 
-test('the workbook: settings, set prices, upcharges, units and the lists', () => {
-  const r = g.maParseGuidelinesWorkbook_(S.workbookSheets());
-  const G = r.guidelines;
-  same([r.property, G.settings.pour, G.settings.cogs, G.settings.rail, G.settings.hvCost, G.settings.hvPct, G.settings.allocPct, G.settings.r365Prefix],
-    ['Sample', 2, 0.17, 12, 25, 0.25, 0.15, 'Sample']);
-  same(G.lists.set, { 'TEQ Set Anejo': 15, 'TEQ Old Stock': 7 });
-  same(G.lists.upcharge, { 'Cocktail Upcharge': 3, 'Smoked Upcharge': 3 });
-  same([G.lists.cocktail, G.lists.unit, Object.keys(G.lists.allocated), Object.keys(G.lists.ignore)],
-    [{ 'Last Word': 18 }, { 'BTL (1 L)': 33.8, 'BTL (750 ML)': 25.4 }, ['BOUR Allocated 10yr'], ['CORD Ingredient Only']]);
-  same([Object.keys(G.lists.d86), Object.keys(G.lists.dnu), Object.keys(G.lists.offer1), Object.keys(G.lists.offer3)],
-    [['TEQ Old Stock'], ['GIN Do Not Use'], ['VODKA Missing Toast'], []]);
+test('guidelines: settings and lists, the rest from the defaults', () => {
+  const G = guide();
+  same([G.settings.pour, G.settings.cogs, G.settings.rail, G.settings.tolerance, G.settings.wineBtlPct, G.settings.r365Prefix], [2, 0.17, 12, 1, 0.3, 'Sample']);
+  same([G.lists.set, Object.keys(G.lists.d86), G.lists.unit], [{ 'TEQ Set Anejo': 15, 'TEQ Old Stock': 7 }, ['TEQ Old Stock'], { 'BTL (1 L)': 33.8, 'BTL (750 ML)': 25.4 }]);
 });
 
 test('guidelines round-trip through sheet rows', () => {
@@ -241,7 +250,7 @@ function app(user) {
 }
 const loaded = (user) => {
   const a = app();
-  a.saveMenuGuidelines('TST1', guide(), 'Sample guidelines.xlsx');
+  a.saveMenuGuidelines('TST1', guide(), 'edited in the app');
   a.commitMenuUpload(S.inventoryCsv(), 'VarianceDetails.csv', 'TST1');
   a.commitMenuUpload(S.toastCsv(), 'MenuItem_Export.csv', 'TST1');
   a.commitMenuUpload(S.menuCsv(), 'MenuItems.csv', 'TST1');

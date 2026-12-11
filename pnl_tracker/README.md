@@ -62,7 +62,8 @@ embeddable in Google Sites.
    nothing else. A workbook set up with the first version of the menu
    audit also has *Bev Items*, *Bev Toast*, *Bev Menu Items*, *Bev Parts*,
    *Bev Changes* and *Bev Matches*: nothing reads them any more, so delete
-   them and upload each property's three exports again.
+   them and upload each property's three exports again. *Bev Guidelines*
+   is kept as it is.
 
 Properties register themselves the first time an upload contains them
 (code and name come from R365, e.g. `ARG1M - Bygone`). Rename or hide them
@@ -515,7 +516,7 @@ source of truth, and each item carries two flags:
 | Column | Values |
 |---|---|
 | Recipe linked | **Yes**: an R365 menu item deducts it through its recipe. **No**: it needs to be linked. |
-| Toast | **OK**: a live Toast button is named exactly as the item (case and spacing aside), and its price is recorded. **Needs update**: there is no such button: it is missing, or named some other way. |
+| Toast | **OK**: a live Toast button carries the item's Toast name (below), and its name and price are recorded. **Needs update**: there is no such button: it is missing, or named some other way. |
 
 Upload in **Menu audit → Data**, one file or several at once:
 
@@ -524,7 +525,17 @@ Upload in **Menu audit → Data**, one file or several at once:
 | R365 *Variance Details* (.csv) | Replaces the list. Items still stocked keep their flags; new items start at No and Needs update. Saved first when several files are chosen. |
 | Toast *Menu Item Export* (.csv) | Sets Toast and Toast Price on every item. Archived items and modifiers do not count. The file is not kept. |
 | R365 *Menu Items* (.csv) | Sets Recipe linked on every item: Yes when an assigned recipe is named "MI " + the item (then the size; wine recipes may put BTL or GL after "MI "). Other locations' rows do not count. The file is not kept. |
-| Guidelines | Imported from the property's *Liquor Cost Guidelines* workbook (.xlsx or its Google Sheet), then edited in **Guidelines** |
+
+An item's Toast name, case and spacing aside:
+
+| Item | Toast name | Priced as |
+|---|---|---|
+| Liquor | The item name exactly (`TEQ Cimarron Blanco`) | The standard pour |
+| Wine | `BTL ` + the item, or else `GLS ` + the item (`BTL RED Bouchon Pais Viejo`) | The bottle, or a glass |
+| Beer | The item name exactly (drafts: `DRAFT Union Duckpin`), or `BTL ` / `CAN ` + the item without `BEER` (`BEER Pacifico` → `BTL Pacifico`) | A draft pour, or each |
+
+The guidelines (pour, percentages, lists) are set per property in
+**Guidelines**.
 
 The preview says how many items each file would set either way, and names
 them. A flag can also be changed by hand in **Items**, for something fixed

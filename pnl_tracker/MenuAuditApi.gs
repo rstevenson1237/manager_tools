@@ -188,7 +188,7 @@ function commitMenuUpload(csvText, fileName, property) {
   }
 }
 
-/** Editors. Set an item's flags by hand: { recipe: 'Yes'|'No', toast: 'OK'|'Needs update', price }. */
+/** Editors. Set an item's flags by hand: { recipe: 'Yes'|'No', toast: 'OK'|'Needs update', price }. A button marked OK by hand has no Toast name until the next Toast upload. */
 function setMenuItem(property, itemName, change) {
   const ss = dataSpreadsheet_();
   requireMenuEditor_(ss);
@@ -207,7 +207,7 @@ function setMenuItem(property, itemName, change) {
       if (p !== '' && !(isFinite(p) && p >= 0)) throw new Error('The price must be a number.');
       it.price = p;
     }
-    if (it.toast !== MA_OK) it.price = '';
+    if (it.toast !== MA_OK) { it.price = ''; it.button = ''; }
     writeMenuItems_(ss, property, items);
     return safe_(it);
   } finally {
@@ -251,55 +251,6 @@ function saveMenuGuidelines(property, input, source) {
   } finally {
     lock.releaseLock();
   }
-}
-
-/**
- * Editors. Read a Liquor Cost Guidelines workbook (an .xlsx as base64, or a
- * Google Sheet ID) and show what it would change. Saving is
- * saveMenuGuidelines with the guidelines returned here.
- */
-function previewGuidelinesWorkbook(request, property) {
-  const ss = dataSpreadsheet_();
-  requireMenuEditor_(ss);
-  property = menuProperty_(property);
-  request = request || {};
-  let sheets, source;
-  if (request.sheetId) {
-    const id = String(request.sheetId).replace(/^.*\/d\//, '').replace(/\/.*$/, '').trim();
-    sheets = readGuidelinesSpreadsheet_(SpreadsheetApp.openById(id));
-    source = 'Google Sheet ' + id;
-  } else if (request.base64) {
-    sheets = readGuidelinesXlsx_(String(request.base64), String(request.fileName || 'guidelines.xlsx'));
-    source = String(request.fileName || 'guidelines.xlsx');
-  } else throw new Error('Choose the guidelines workbook (.xlsx) or paste its Google Sheet ID.');
-  const read = maParseGuidelinesWorkbook_(sheets);
-  const before = readMenuGuidelines_(ss, property);
-  if (before && before.settings.r365Prefix && !read.property) read.guidelines.settings.r365Prefix = before.settings.r365Prefix;
-  const changes = maDiffGuidelines_(before, read.guidelines);
-  const sizes = {};
-  MA_LISTS.forEach(function (l) { sizes[l] = Object.keys(read.guidelines.lists[l]).length; });
-  return safe_({ source: source, property: read.property, guidelines: read.guidelines, warnings: read.warnings, sizes: sizes,
-    changes: changes.slice(0, 300), moreChanges: Math.max(0, changes.length - 300), onFile: !!before });
-}
-
-function readGuidelinesSpreadsheet_(book) {
-  const out = {};
-  [['Guidelines', 400, 2], ['Deletes', 400, 5], ['Audit', 3000, 6]].forEach(function (t) {
-    const sh = book.getSheetByName(t[0]);
-    if (!sh) return;
-    const rows = Math.min(sh.getLastRow(), t[1]);
-    if (rows < 1) return;
-    out[t[0]] = sh.getRange(1, 1, rows, Math.min(Math.max(sh.getLastColumn(), 1), t[2])).getValues();
-  });
-  if (!out.Guidelines) throw new Error('No Guidelines tab: is this a Liquor Cost Guidelines workbook?');
-  return out;
-}
-/** Convert an uploaded .xlsx to a temporary Google Sheet, read it, delete the copy (Drive advanced service). */
-function readGuidelinesXlsx_(base64, fileName) {
-  const blob = Utilities.newBlob(Utilities.base64Decode(base64), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', fileName);
-  const file = Drive.Files.create({ name: '[P&L Tracker temp] ' + fileName, mimeType: 'application/vnd.google-apps.spreadsheet' }, blob);
-  try { return readGuidelinesSpreadsheet_(SpreadsheetApp.openById(file.id)); }
-  finally { try { DriveApp.getFileById(file.id).setTrashed(true); } catch (e) { /* best effort */ } }
 }
 
 /** Editors. Add or update a new product request. */

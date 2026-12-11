@@ -8,7 +8,7 @@
    * and builds the import files and the operator's change list. */
   const MA_SECTIONS = [
     { key: 'toast', title: 'Needs updating in Toast', owner: 'Operator · add or rename the button in Toast', tick: true,
-      why: 'No live Toast button is named exactly as the inventory item: it is missing, or named some other way. Liquor on hand goes into the Toast batch file.' },
+      why: 'No live Toast button carries the item\'s Toast name (liquor: the item name; wine: BTL or GLS + the item; beer: BTL or CAN + the item without BEER). It is missing, or named some other way. Liquor on hand goes into the Toast batch file.' },
     { key: 'recipe', title: 'Needs a recipe link', owner: 'Procurement · link the recipe in R365', tick: true,
       why: 'No R365 menu item deducts this item through a recipe, so every pour shows up as variance. Liquor goes into the R365 menu item file.' },
     { key: 'price', title: 'Toast price off the guideline', owner: 'Operator · change the price in Toast', tick: true,
@@ -21,9 +21,9 @@
       why: 'Open requests and how far each has got: in R365, in Toast, with a recipe.' }
   ];
   const MA_HEADS = {
-    toast: ['Inventory item', 'On hand', 'Value', 'Guideline', 'Status'],
+    toast: ['Inventory item', 'Toast name', 'On hand', 'Value', 'Guideline', 'Status'],
     recipe: ['Inventory item', 'On hand', 'Value', 'Toast'],
-    price: ['Inventory item', 'Pour', 'Cost', 'Toast', 'Guideline', 'Gap', 'Pour cost'],
+    price: ['Toast button', 'Pour', 'Cost', 'Toast', 'Guideline', 'Gap', 'Pour cost'],
     costUnit: ['Inventory item', 'Problem'],
     lists: ['Inventory item', 'Problem'],
     requests: ['Requested', 'R365 item', 'Status', 'Where it is']
@@ -50,12 +50,6 @@
     r.onerror = () => reject(new Error('Could not read ' + file.name));
     r.readAsArrayBuffer(file);
   });
-  const maReadBase64 = file => new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = e => resolve(String(e.target.result).replace(/^data:[^,]*,/, ''));
-    r.onerror = () => reject(new Error('Could not read ' + file.name));
-    r.readAsDataURL(file);
-  });
   const MA_PCT_SETTINGS = ['cogs', 'hvPct', 'allocPct', 'wineBtlPct', 'wineGlPct', 'beerPct', 'draftPct', 'setPriceMaxPct'];
   const MA_SETTING_LABELS = { pour: 'Standard pour (oz)', cogs: 'Cost percentage', rail: 'Rail / lowest standard pour ($)', hvCost: 'High value above (cost $ per oz)',
     hvPct: 'High value cost %', hvRound: 'High value rounds up to ($ per oz)', allocPct: 'Allocated cost %', wineBtlPct: 'Wine bottle cost %',
@@ -70,7 +64,6 @@
           rep: null, repLoading: false, untick: {}, open: {},
           items: { filter: 'all', q: '', saving: {} },
           up: { files: [], saving: false, seq: 0 },
-          gw: { sheetId: '', file: null, preview: null, loading: false, saving: false },
           gl: null, glText: {}, glSaving: false,
           req: { form: { item: '', format: '', price: '', vendor: '', r365Name: '', notes: '' }, saving: false }
         }
@@ -130,7 +123,7 @@
         if (sub === 'report' || sub === 'items' || sub === 'requests') this.maLoadReport();
         if (sub === 'guidelines') this.maLoadGuidelines();
       },
-      maPropertyChanged() { this.ma.rep = null; this.ma.gl = null; this.ma.untick = {}; this.ma.gw.preview = null; this.maGo(this.ma.sub); },
+      maPropertyChanged() { this.ma.rep = null; this.ma.gl = null; this.ma.untick = {}; this.maGo(this.ma.sub); },
       maPropName(code) { const p = this.maProperties.filter(x => x.code === code)[0]; return p ? p.name : code; },
 
       /* ---------- report ---------- */
@@ -158,10 +151,10 @@
         const c = (t, cls) => ({ t: t == null ? '' : String(t), cls: cls || '' });
         const q = v => this.qty(v);
         switch (key) {
-          case 'toast': return [c(r.item), c(q(r.qty)), c(maDollar(r.value)), c(r.target == null ? '—' : '$' + r.target + ' · ' + r.pour),
+          case 'toast': return [c(r.item), c(r.button, 'muted'), c(q(r.qty)), c(maDollar(r.value)), c(r.target == null ? '—' : '$' + r.target + ' · ' + r.pour),
             c(r.onHand ? 'on hand' : 'none on hand', r.onHand ? 'badge preliminary' : 'badge spike')];
           case 'recipe': return [c(r.item), c(q(r.qty)), c(maDollar(r.value)), c(r.inToast ? 'in Toast' : 'not in Toast either', r.inToast ? '' : 'muted')];
-          case 'price': return [c(r.item), c(r.pour), c(r.unitCost == null ? '—' : '$' + r.unitCost.toFixed(2) + '/' + r.costLabel), c('$' + r.price),
+          case 'price': return [c(r.button), c(r.pour), c(r.unitCost == null ? '—' : '$' + r.unitCost.toFixed(2) + '/' + r.costLabel), c('$' + r.price),
             c('$' + r.target + ' · ' + r.basis), c(maSigned(r.diff), r.diff < 0 ? 'bad' : 'good'), c(r.pourCost == null ? '—' : Math.round(r.pourCost * 100) + '%')];
           case 'costUnit': case 'lists': return [c(r.item), c(r.issue)];
           case 'requests': return [c(r.item), c(r.item365 || '—', r.item365 ? '' : 'muted'), c(r.status), c(r.stage, r.done ? 'good' : '')];
@@ -185,11 +178,11 @@
         const a = this.maAudit; if (!a) return '';
         const by = {};
         const add = (group, line) => { (by[group] = by[group] || []).push(line); };
-        a.sections.price.filter(r => this.maTicked(r)).forEach(r => add(r.group, 'Change price: ' + r.item + ' (' + r.pour + ')  $' + r.price + ' → $' + r.target));
+        a.sections.price.filter(r => this.maTicked(r)).forEach(r => add(r.group, 'Change price: ' + r.button + ' (' + r.pour + ')  $' + r.price + ' → $' + r.target));
         a.sections.lists.filter(r => r.action === 'archive').forEach(r => add(r.group, 'Archive: ' + r.item + ' (' + r.issue.toLowerCase() + ')'));
         a.sections.toast.filter(r => this.maTicked(r)).forEach(r => {
           if (r.toastRows.length) r.toastRows.forEach(t => add(r.group, 'Add: ' + t.name + ' at $' + t.price + ' (in the Toast batch file)'));
-          else add(r.group, 'Add, or rename the button to exactly: ' + r.item + (r.target != null ? ' (guideline $' + r.target + ', ' + r.pour + ')' : ''));
+          else add(r.group, 'Add, or rename the button to exactly: ' + r.button + (r.target != null ? ' (guideline $' + r.target + ', ' + r.pour + ')' : ''));
         });
         const groups = this.maGroups(Object.keys(by).map(g => ({ group: g })));
         let t = this.maPropName(this.ma.property) + ': Toast changes from the menu audit of ' + today() + '\n';
@@ -221,7 +214,7 @@
       },
       maItemsText() {
         let t = this.maPropName(this.ma.property) + ': beverage items (' + this.maItemsShown.length + ')\n';
-        this.maItemsShown.forEach(i => { t += '  - ' + i.name + ' | recipe ' + (i.recipe === 'Yes' ? 'linked' : 'needs linking') + ' | Toast ' + (i.toast === 'OK' ? '$' + i.price : 'needs update') + '\n'; });
+        this.maItemsShown.forEach(i => { t += '  - ' + i.name + ' | recipe ' + (i.recipe === 'Yes' ? 'linked' : 'needs linking') + ' | Toast ' + (i.toast === 'OK' ? (i.button || 'set by hand') + ' $' + i.price : 'needs update') + '\n'; });
         return t;
       },
 
@@ -264,28 +257,6 @@
         return (s.unlinked || []).map(n => 'needs linking: ' + n);
       },
       maChangeLine(c) { return [c.kind, c.item, c.before || c.after ? (c.before || '—') + ' → ' + (c.after || '—') : '', c.detail].filter(Boolean).join(' · '); },
-
-      /* ---------- data: guidelines workbook ---------- */
-      maOnWorkbook(e) { this.ma.gw.file = (e.target.files || [])[0] || null; },
-      async maPreviewWorkbook() {
-        const gw = this.ma.gw;
-        gw.loading = true; gw.preview = null;
-        try {
-          const req = gw.file ? { base64: await maReadBase64(gw.file), fileName: gw.file.name } : { sheetId: gw.sheetId };
-          gw.preview = await gas('previewGuidelinesWorkbook', req, this.ma.property);
-        } catch (err) { this.toast(err.message, 'error'); }
-        gw.loading = false;
-      },
-      async maSaveWorkbook() {
-        const gw = this.ma.gw;
-        gw.saving = true;
-        try {
-          const r = await gas('saveMenuGuidelines', this.ma.property, gw.preview.guidelines, gw.preview.source);
-          this.toast('Guidelines saved: ' + r.changes + ' change' + (r.changes === 1 ? '' : 's') + '.', 'success');
-          gw.preview = null; gw.file = null; gw.sheetId = ''; this.ma.gl = null; this.ma.rep = null; await this.maLoadHome();
-        } catch (err) { this.toast(err.message, 'error'); }
-        gw.saving = false;
-      },
 
       /* ---------- guidelines ---------- */
       async maLoadGuidelines() {
