@@ -58,12 +58,18 @@ embeddable in Google Sites.
 9. Adding the menu audit: add `MenuAudit.gs`, `MenuAuditApi.gs` and the
    HTML files `MenuAuditView` and `MenuAuditScript`, replace `Code.gs`,
    `Store.gs` and `Index`, then run **`setup()`** once more. It adds the
-   *Bev Audit*, *Bev Guidelines* and *Bev Requests* tabs and changes
-   nothing else. A workbook set up with the first version of the menu
-   audit also has *Bev Items*, *Bev Toast*, *Bev Menu Items*, *Bev Parts*,
-   *Bev Changes* and *Bev Matches*: nothing reads them any more, so delete
-   them and upload each property's three exports again. *Bev Guidelines*
-   is kept as it is.
+   *Bev Audit* and *Bev Guidelines* tabs and changes nothing else. A
+   workbook set up with the first version of the menu audit also has *Bev
+   Items*, *Bev Toast*, *Bev Menu Items*, *Bev Parts*, *Bev Changes* and
+   *Bev Matches*: nothing reads them any more, so delete them and upload
+   each property's three exports again. *Bev Guidelines* is kept as it is.
+   *Bev Requests* (new product requests) is no longer used either: delete
+   it. New products are now called out when the inventory is uploaded.
+10. Updating to the compact data layout (see *Reading and the cache*
+   below): replace every `.gs` file and the HTML files. Nothing to run: the
+   first time anyone opens the app, it moves the data over (a few seconds,
+   once). Running **`setup()`** does the same. It does not delete anything
+   except budget rows it has folded into fewer rows.
 
 Properties register themselves the first time an upload contains them
 (code and name come from R365, e.g. `ARG1M - Bygone`). Rename or hide them
@@ -108,16 +114,38 @@ app rewrites them.
 
 | Tab | Holds |
 |---|---|
-| `Actuals` | Category lines (4100, 5002, 7005, 9100 …) and subtotals (NET_SALES, OPERATING_INCOME …): one row per month × property × line. Trends and the portfolio use only this. New R365 categories are picked up automatically. |
-| `Detail` | Sub-accounts from detailed uploads (7165 Linen, 9060 Legal …). Used only to explain flags in the period report. |
-| `Budget` | Per property and year: the rolled-up lines, every GL row from the 12 MONTH tab, and the daily sales budget. |
+| `Actuals` | Category lines (4100, 5002, 7005, 9100 …), subtotals (NET_SALES, OPERATING_INCOME …) and the sales and beverage cost sub-lines (kind `sub`, section 4): one row per month × property × line. Trends and the portfolio use only this. New R365 categories are picked up automatically. |
+| `Detail` | Sub-accounts from detailed uploads (7165 Linen, 9060 Legal …), sorted by property, then month. Read one property at a time, for the period report's flag drivers and the budget review. |
+| `Budget` | Per property and year: the rolled-up lines, the GL rows from the 12 MONTH tab that have a budget, one `glzero` row naming the GL rows budgeted at zero all year, and one `days` row per month with the daily sales budget. |
 | `Tags` | Manager notes on a month, and "timing / accrual" tags on a line. |
 | `Uploads` | Who uploaded what and when. |
 | `Inventory Checks`, `Inventory Flags` | The inventory check: one row per count, plus the items the rules picked (section 6). |
 | `Labor Weeks`, `Labor Jobs`, `Labor Items` | The labor review: per property and week, the totals, one row per job code, and the people the week report names (section 7). |
-| `Bev Audit` | The menu audit: one row per beverage item in each property's latest R365 inventory, with Recipe Linked, Toast and Toast Price (section 9). |
-| `Bev Guidelines`, `Bev Requests` | The menu audit's pricing guidelines and new product requests. |
+| `Bev Audit` | The menu audit: one row per beverage item in each property's latest R365 inventory, with Recipe Linked, Toast, Toast Button, Toast Price and Added, when the item first appeared (section 9). |
+| `Bev Guidelines` | The menu audit's pricing guidelines. |
 | `_Config` (hidden) | Viewers, properties, flag rule, inventory reviewers, labor locations and job code groups. |
+
+### Reading and the cache
+
+Each view reads only what it shows:
+
+- The dashboard, portfolio, trends and settings read Actuals, Budget and
+  Tags. None of them reads Detail: the sub-lines are in Actuals.
+- The period report and the budget review also read the one property's
+  block of Detail.
+- The labor week report reads only that week's block of Labor Items.
+- The settings in `_Config` are read once per call.
+
+Actuals, Budget, Tags and each property's Detail are kept in the script
+cache for up to 6 hours, compressed, so the next call reads no sheet. Every
+write through the app gives that tab a new version, so the next read comes
+from the sheet. If a tab is edited by hand, run **`clearDataCache()`** in
+the editor. Without it, the old rows can show for up to 6 hours unless the
+number of rows changed.
+
+On the real data this cut what a P&L view reads from about 395,000 cells
+to about 155,000 before the cache, and Budget from 9,301 rows to 2,447. The
+reports came out the same. [DATA_AUDIT.md](DATA_AUDIT.md) has the figures.
 
 ### Budget mapping
 
@@ -137,8 +165,8 @@ P&L for Sep–Oct 2026. Notable choices:
 Sales and beverage cost are also shown by type, under their category:
 Food, NA Beverage, Liquor, Beer, Wine and Sake Sales under 4100; Liquor
 (including 5320 Bar Consumables), Beer, Wine and Sake Cost under 5185.
-Actuals come from R365's sub-account detail (a simplified upload has none),
-budgets from the template's GL rows (4110, 4210, 4310, 4410, 4510, 4520,
+Actuals come from R365's sub-account detail (a simplified upload has none)
+and are saved with the month in Actuals; budgets come from the template's GL rows (4110, 4210, 4310, 4410, 4510, 4520,
 5300, 5320, 5400, 5500, 5520).
 
 Each cost of sales line is a % of its own sales, as R365 and company
@@ -525,7 +553,7 @@ Upload in **Menu audit → Data**, one file or several at once:
 
 | Upload | What it does |
 |---|---|
-| R365 *Variance Details* (.csv) | Replaces the list. Items still stocked keep their flags; new items start at No and Needs update. Saved first when several files are chosen. |
+| R365 *Variance Details* (.csv) | Replaces the list. Items still stocked keep their flags; new items start at No and Needs update, and are stamped with the upload's time (Added), so the report and the Items view call them out as new products. The items of a property's first upload are not new. Saved first when several files are chosen. |
 | Toast *Menu Item Export* (.csv) | Sets Toast and Toast Price on every item. Archived items and modifiers do not count. The file is not kept. |
 | R365 *Menu Items* (.csv) | Sets Recipe linked on every item: Yes when an assigned recipe is named "MI " + the item (then the size; wine recipes may put BTL or GL after "MI "). Other locations' rows do not count. The file is not kept. |
 
@@ -557,7 +585,9 @@ category:
    liquor, the bottle for wine, each or draft for beer)
 4. Cost or unit problems in R365
 5. Property lists out of date (86 list, do not use, set prices)
-6. New product requests and how far each has got
+6. New products: the items the latest inventory upload added, and how far
+   each has got (in Toast, with a recipe). For information only: what is
+   missing is already in sections 1 and 2.
 
 Items on the ignore, 86 and do-not-use lists are left out of sections 1
 and 2. Rows in sections 1 to 3 have a tick box: untick a row to leave it
@@ -586,7 +616,7 @@ property's own.
 ### Access
 
 Admins and inventory reviewers upload, change flags by hand, and edit the
-guidelines and requests. Viewers read everything.
+guidelines. Viewers read everything.
 
 ## 10. Code layout
 
@@ -611,7 +641,7 @@ guidelines and requests. Viewers read everything.
 | `InventoryView.html`, `InventoryScript.html` | The Inventory tab | — |
 | `LaborView.html`, `LaborScript.html` | The Labor tab | — |
 | `MenuAudit.gs` | Menu audit: reads each export, sets the item flags, prices, runs the checks, builds the files | No |
-| `MenuAuditApi.gs` | Menu audit endpoints: uploads, flags by hand, guidelines, requests, report | Yes |
+| `MenuAuditApi.gs` | Menu audit endpoints: uploads, flags by hand, guidelines, report | Yes |
 | `MenuAuditView.html`, `MenuAuditScript.html` | The Menu audit tab | — |
 | `QuestionsScript.html` | Questions for the property: tick boxes, overview and copied text, shared by four pages | — |
 

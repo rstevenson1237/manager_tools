@@ -31,7 +31,10 @@ report built from the Maximon files.
 > and the checks that needed the full Toast or recipe data (conflicting
 > entries, wrong recipe, used but not deducted, naming clean-up). The
 > report now has: needs updating in Toast, needs a recipe link, Toast price
-> off the guideline, cost or unit problems, property lists, and requests.
+> off the guideline, cost or unit problems, property lists, and new
+> products. New product requests were removed: instead, each item is
+> stamped when an inventory upload first adds it, and the report lists the
+> latest upload's new items, for information.
 > The pricing rule (section 4) and import files (section 6) are unchanged.
 > The guidelines are edited in the app only: importing the workbook was
 > removed, since it was a one-off source for the design. The rest of this document is the original design, kept for
@@ -311,7 +314,7 @@ Built like the inventory check and the labor review:
 |---|---|
 | `MenuAudit.gs` | Reads each part, compares a new upload with the one on file, matches names, runs the checks, builds the report and the import files. No Apps Script services, so it is tested in Node. |
 | `MenuAuditApi.gs` | Endpoints: preview and save a part, edit the guidelines and requests, confirm a match, the report, the import files. |
-| `MenuAuditView.html`, `MenuAuditScript.html` | The tab: Report, Items, Data, Guidelines, Requests. |
+| `MenuAuditView.html`, `MenuAuditScript.html` | The tab: Report, Items, Data, Guidelines. |
 | `tests/menu_audit_tests.js` | Made-up sample files covering each check and each call-out. Real exports are never committed. |
 
 New tabs in the data workbook, added by running `setup()` once more

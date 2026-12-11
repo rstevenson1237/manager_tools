@@ -17,8 +17,8 @@
       why: 'The price check cannot be trusted until the cost and unit are right.' },
     { key: 'lists', title: 'Property lists out of date', owner: 'Regional · update the lists',
       why: 'The 86 list, do not use list and set prices disagree with R365 or Toast.' },
-    { key: 'requests', title: 'New product requests', owner: 'Regional · follow up',
-      why: 'Open requests and how far each has got: in R365, in Toast, with a recipe.' }
+    { key: 'newProducts', title: 'New products', owner: 'Regional · for information', info: true,
+      why: 'Items the latest inventory upload added to the list, and how far each has got: in Toast, with a recipe. Nothing to fix here: the sections above list what is missing.' }
   ];
   const MA_HEADS = {
     toast: ['Inventory item', 'Toast name', 'On hand', 'Value', 'Guideline', 'Status'],
@@ -26,7 +26,7 @@
     price: ['Toast button', 'Pour', 'Cost', 'Toast', 'Guideline', 'Gap', 'Pour cost'],
     costUnit: ['Inventory item', 'Problem'],
     lists: ['Inventory item', 'Problem'],
-    requests: ['Requested', 'R365 item', 'Status', 'Where it is']
+    newProducts: ['Inventory item', 'Unit', 'On hand', 'Value', 'Where it is']
   };
   const MA_PART_ORDER = ['inventory', 'toast', 'menu'];
   const maDollar = v => v == null || v === '' || isNaN(v) ? '—' : '$' + (Math.abs(v) >= 100 ? Math.round(v).toLocaleString('en-US') : (Math.round(v * 100) / 100).toString());
@@ -64,8 +64,7 @@
           rep: null, repLoading: false, untick: {}, open: {},
           items: { filter: 'all', q: '', saving: {} },
           up: { files: [], saving: false, seq: 0 },
-          gl: null, glText: {}, glSaving: false,
-          req: { form: { item: '', format: '', price: '', vendor: '', r365Name: '', notes: '' }, saving: false }
+          gl: null, glText: {}, glSaving: false
         }
       };
     },
@@ -73,7 +72,7 @@
       maCanEdit() { return !!(this.ma.home && this.ma.home.canEdit); },
       maSubViews() {
         return [{ key: 'report', label: 'Report' }, { key: 'items', label: 'Items' }, { key: 'data', label: 'Data' },
-          { key: 'guidelines', label: 'Guidelines' }, { key: 'requests', label: 'Requests' }];
+          { key: 'guidelines', label: 'Guidelines' }];
       },
       maProperties() { return this.ma.home ? this.ma.home.properties.filter(p => p.active !== false) : []; },
       maAudit() { return this.ma.rep && this.ma.rep.audit; },
@@ -120,7 +119,7 @@
       maGo(sub) {
         this.ma.sub = sub;
         if (!this.ma.property) return;
-        if (sub === 'report' || sub === 'items' || sub === 'requests') this.maLoadReport();
+        if (sub === 'report' || sub === 'items') this.maLoadReport();
         if (sub === 'guidelines') this.maLoadGuidelines();
       },
       maPropertyChanged() { this.ma.rep = null; this.ma.gl = null; this.ma.untick = {}; this.maGo(this.ma.sub); },
@@ -157,7 +156,7 @@
           case 'price': return [c(r.button), c(r.pour), c(r.unitCost == null ? '—' : '$' + r.unitCost.toFixed(2) + '/' + r.costLabel), c('$' + r.price),
             c('$' + r.target + ' · ' + r.basis), c(maSigned(r.diff), r.diff < 0 ? 'bad' : 'good'), c(r.pourCost == null ? '—' : Math.round(r.pourCost * 100) + '%')];
           case 'costUnit': case 'lists': return [c(r.item), c(r.issue)];
-          case 'requests': return [c(r.item), c(r.item365 || '—', r.item365 ? '' : 'muted'), c(r.status), c(r.stage, r.done ? 'good' : '')];
+          case 'newProducts': return [c(r.item), c(r.uom, 'muted'), c(q(r.qty)), c(maDollar(r.value)), c(r.stage, r.done ? 'good' : '')];
         }
         return [];
       },
@@ -296,28 +295,6 @@
           this.ma.rep = null; await this.maLoadGuidelines(); await this.maLoadHome();
         } catch (err) { this.toast(err.message, 'error'); }
         this.ma.glSaving = false;
-      },
-
-      /* ---------- requests ---------- */
-      maRequests() { return this.maAudit ? this.maAudit.sections.requests : []; },
-      async maSaveRequest(extra) {
-        this.ma.req.saving = true;
-        try {
-          await gas('saveMenuRequest', Object.assign({ property: this.ma.property }, extra || this.ma.req.form));
-          if (!extra) this.ma.req.form = { item: '', format: '', price: '', vendor: '', r365Name: '', notes: '' };
-          this.toast('Saved.', 'success'); await this.maLoadReport();
-        } catch (err) { this.toast(err.message, 'error'); }
-        this.ma.req.saving = false;
-      },
-      async maSetRequestStatus(r, status) {
-        const all = this.ma.rep.requests || [];
-        const q = all.filter(x => x.id === r.id2)[0];
-        if (q) await this.maSaveRequest(Object.assign({}, q, { status: status }));
-      },
-      async maRemoveRequest(r) {
-        if (!confirm('Delete the request for ' + r.item + '?')) return;
-        try { await gas('removeMenuRequest', r.id2); this.toast('Deleted.', 'success'); await this.maLoadReport(); }
-        catch (err) { this.toast(err.message, 'error'); }
       }
     }
   };

@@ -7,7 +7,8 @@
  * what is already stored.
  *
  * P&L CSV (monthly side-by-side or trailing 12): each month × property in the
- * file replaces that month × property in Actuals and Detail. The stage of
+ * file replaces that month × property in Actuals and Detail (Detail is kept
+ * sorted by property, so one property can be read on its own). The stage of
  * each month (month to date / preliminary / settled) comes from the "data
  * through" date the manager confirms in the preview.
  *
@@ -123,7 +124,7 @@ function commitPnlUpload(csvText, fileName, asOf) {
   catch (e) { throw new Error('Another upload is being saved. Try again in a moment.'); }
   try {
     writeDataRows_(ss, 'actuals', withoutMonths_(readDataRows_(ss, 'actuals'), built.months).concat(built.actuals));
-    writeDataRows_(ss, 'detail', withoutMonths_(readDataRows_(ss, 'detail'), built.months).concat(built.detail));
+    writeDataRows_(ss, 'detail', withoutMonths_(readDataRows_(ss, 'detail'), built.months).concat(built.detail).sort(byPropertyThenPeriod_));
     const props = {};
     built.months.forEach(function (m) { props[m.property] = m.propertyName; });
     registerProperties_(ss, Object.keys(props).map(function (c) { return { code: c, name: props[c] }; }));
@@ -165,7 +166,7 @@ function previewBudgetUpload(request) {
   const token = Utilities.getUuid();
   CacheService.getScriptCache().put('budget:' + token, JSON.stringify(budget), 1800);
 
-  const store = loadStore_(ss, { skipDetail: true });
+  const store = loadStore_(ss);
   const suggestion = suggestProperty_(store.properties, sourceLabel + ' ' + (budget.nameCell || ''));
   const lines = Object.keys(budget.lines).map(function (k) {
     const spec = BUDGET_LINE_MAP.filter(function (s) { return s.key === k; })[0];

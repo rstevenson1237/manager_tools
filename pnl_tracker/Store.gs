@@ -7,10 +7,16 @@
  * SHEETS (one data workbook for the whole portfolio)
  *   Actuals  category lines and subtotals: one row per month × property × line.
  *            This is the month-to-month history trends and the dashboard use.
+ *            The sales and beverage cost sub-lines (COS_SUB_LINES) are kept
+ *            here too, as kind 'sub', so no view needs Detail to show them.
  *   Detail   sub-accounts from detailed uploads, one row per month × property
- *            × sub-account. Used only to explain flags in the period report.
- *   Budget   per property and year: rolled-up lines, every GL row, the
- *            daily sales budget (for month-to-date), the workbook's forecast
+ *            × sub-account, kept sorted by property then month. Read one
+ *            property at a time, only to explain flags in the period report
+ *            and for the budget review.
+ *   Budget   per property and year: rolled-up lines, the GL rows with a
+ *            budget, one 'glzero' row naming the GL rows budgeted at zero,
+ *            one 'days' row per month with the daily sales budget (for
+ *            month-to-date; JSON in the Name column), the workbook's forecast
  *            of the year before (annual, in the Jan column) and one 'meta'
  *            row recording the upload (JSON in the Name column).
  *   Tags     the manager's notes and "timing / accrual" tags on a line.
@@ -35,11 +41,11 @@
  *            schedule, and one summary row. About 60 rows a property-week.
  *   Bev Audit     the beverage menu audit (MenuAudit.gs): one row per
  *            beverage item in each property's latest R365 inventory, with
- *            Recipe Linked (Yes / No), Toast (OK / Needs update), and the
- *            name and price of the Toast button. The Toast and R365 menu item exports only set
- *            these flags; they are not kept.
- *   Bev Guidelines, Bev Requests  pricing guidelines per property; new
- *            product requests.
+ *            Recipe Linked (Yes / No), Toast (OK / Needs update), the name
+ *            and price of the Toast button, and when the item first appeared
+ *            in an inventory upload. The Toast and R365 menu item exports only
+ *            set these flags; they are not kept.
+ *   Bev Guidelines  pricing guidelines per property.
  *   _Config  settings (viewers, properties, flag rule, inventory, labor).
  ******************************************************************************/
 
@@ -66,10 +72,8 @@ const SHEETS = {
   laborItems: { name: 'Labor Items', headers: ['Week', 'Property', 'Section', 'Employee', 'Jobs', 'Group', 'Sched Hrs', 'Actual Hrs',
     'Hours', 'Amount', 'Detail'] },
   bevAudit: { name: 'Bev Audit', headers: ['Property', 'Item', 'UofM', 'Cost', 'Qty', 'Category 1', 'Category 2', 'Category 3',
-    'Recipe Linked', 'Toast', 'Toast Button', 'Toast Price'] },
-  bevGuide: { name: 'Bev Guidelines', headers: ['Property', 'Kind', 'Name', 'Value'] },
-  bevRequests: { name: 'Bev Requests', headers: ['Request ID', 'Property', 'Status', 'Item', 'Format', 'Price', 'Vendor', 'R365 Name',
-    'Requested At', 'Requested By', 'Notes'] }
+    'Recipe Linked', 'Toast', 'Toast Button', 'Toast Price', 'Added'] },
+  bevGuide: { name: 'Bev Guidelines', headers: ['Property', 'Kind', 'Name', 'Value'] }
 };
 
 /** Key used in Tags for the manager's free-text note on a whole month. */
@@ -93,12 +97,45 @@ function parsedToRows_(parsed, asOf, uploadId, settleDays) {
       actuals.push([g.period, g.propertyCode, l.key, l.name, l.section || '', l.kind, round2_(l.amount),
         l.pct == null ? '' : l.pct, stage, asOf, uploadId]);
     });
+    subLineRows_(g.period, g.propertyCode, g.detail, stage, asOf, uploadId).forEach(function (r) { actuals.push(r); });
     g.detail.forEach(function (l) {
       if (!l.amount) return; // R365 lists every account for every column; keep only posted ones
       detail.push([g.period, g.propertyCode, l.category, l.code, l.name, round2_(l.amount), uploadId]);
     });
   });
-  return { actuals: actuals, detail: detail, months: months };
+  return { actuals: actuals, detail: detail.sort(byPropertyThenPeriod_), months: months };
+}
+
+/** Actuals rows for the sales and beverage cost sub-lines of one property-month, from its sub-account detail. */
+function subLineRows_(period, property, detail, stage, asOf, uploadId) {
+  const byCode = {};
+  (detail || []).forEach(function (d) { byCode[d.code] = (byCode[d.code] || 0) + (Number(d.amount) || 0); });
+  const lines = {};
+  addCosSubLines_(lines, function (c) { return byCode[c]; });
+  return Object.keys(lines).map(function (k) {
+    const l = lines[k];
+    return [period, property, l.key, l.name, l.section, 'sub', round2_(l.amount), '', stage, asOf, uploadId];
+  });
+}
+
+/** Sort order for Detail: property, then month, so one property is one block of rows. */
+function byPropertyThenPeriod_(a, b) {
+  const pa = String(a[1]), pb = String(b[1]);
+  if (pa !== pb) return pa < pb ? -1 : 1;
+  const ta = dateText_(a[0]), tb = dateText_(b[0]);
+  return ta < tb ? -1 : (ta > tb ? 1 : 0);
+}
+/** Sort order for Labor Items: week, then property, so one week is one block of rows (new weeks are added at the end). */
+function byWeekThenProperty_(a, b) {
+  const ta = dateText_(a[0]), tb = dateText_(b[0]);
+  if (ta !== tb) return ta < tb ? -1 : 1;
+  const pa = String(a[1]), pb = String(b[1]);
+  return pa < pb ? -1 : (pa > pb ? 1 : 0);
+}
+/** Is the list already in this order? */
+function isSorted_(rows, compare) {
+  for (let i = 1; i < rows.length; i++) if (compare(rows[i - 1], rows[i]) > 0) return false;
+  return true;
 }
 
 /**
@@ -123,13 +160,29 @@ function budgetToRows_(budget, property, meta) {
   Object.keys(budget.lines).forEach(function (k) {
     rows.push([budget.year, property, 'line', k, '', ].concat(budget.lines[k].map(round2_)));
   });
+  // GL rows budgeted at zero all year are named in one row: the budget review
+  // still needs to know the budget has them.
+  const zero = {};
   Object.keys(budget.gl).forEach(function (code) {
-    rows.push([budget.year, property, 'gl', code, budget.gl[code].name].concat(budget.gl[code].months.map(round2_)));
+    const g = budget.gl[code];
+    const months = g.months.map(round2_);
+    if (months.some(function (v) { return v; })) rows.push([budget.year, property, 'gl', code, g.name].concat(months));
+    else zero[code] = g.name;
   });
+  if (Object.keys(zero).length) rows.push([budget.year, property, 'glzero', 'gl', JSON.stringify(zero), ''].concat(blank11));
+  // The daily sales budget: one row per month, the days' values as JSON.
+  const byMonth = {};
   Object.keys(budget.daily).sort().forEach(function (d) {
-    const e = budget.daily[d];
-    const vals = [round2_(e.gross), round2_(e.banquet), '', '', '', '', '', '', '', '', '', ''];
-    rows.push([budget.year, property, 'daily', d, ''].concat(vals));
+    const m = byMonth[d.slice(0, 7)] = byMonth[d.slice(0, 7)] || { gross: [], banquet: [] };
+    const day = Number(d.slice(8, 10)) - 1;
+    m.gross[day] = round2_(budget.daily[d].gross);
+    m.banquet[day] = round2_(budget.daily[d].banquet);
+  });
+  Object.keys(byMonth).sort().forEach(function (month) {
+    const m = byMonth[month];
+    const fill = function (a) { const out = []; for (let i = 0; i < a.length; i++) out.push(a[i] == null ? null : a[i]); return out; };
+    rows.push([budget.year, property, 'days', month, JSON.stringify({ gross: fill(m.gross), banquet: fill(m.banquet) }), '']
+      .concat(blank11));
   });
   return rows;
 }
@@ -142,6 +195,12 @@ function withoutMonths_(rows, months) {
   const drop = {};
   months.forEach(function (m) { drop[m.property + '|' + m.period] = true; });
   return rows.filter(function (r) { return !drop[r[1] + '|' + periodText_(r[0])]; });
+}
+
+/** The line a sub-line is part of ('5300' → '5185'). */
+function subLineParent_(key) {
+  const sub = COS_SUB_LINES.filter(function (s) { return s.key === key; })[0];
+  return sub ? sub.parent : '';
 }
 
 /** Build the store Analysis.gs reads from the sheets' rows. */
@@ -157,8 +216,11 @@ function rowsToStore_(sheetRows, properties, rules) {
     const period = periodText_(r[0]), prop = String(r[1]);
     const byProp = store.actuals[prop] = store.actuals[prop] || {};
     const m = byProp[period] = byProp[period] || { stage: String(r[8] || 'settled'), asOf: dateText_(r[9]), lines: {} };
-    m.lines[String(r[2])] = { key: String(r[2]), name: String(r[3]), section: String(r[4] || ''), kind: String(r[5]),
-      amount: Number(r[6]) || 0, pct: r[7] === '' || r[7] == null ? null : Number(r[7]) };
+    const kind = String(r[5]), amount = Number(r[6]) || 0, pct = r[7] === '' || r[7] == null ? null : Number(r[7]);
+    m.lines[String(r[2])] = kind === 'sub'
+      ? { key: String(r[2]), name: String(r[3]), section: String(r[4] || ''), kind: kind, parent: subLineParent_(String(r[2])), amount: amount, pct: null }
+      : { key: String(r[2]), name: String(r[3]), section: String(r[4] || ''), kind: kind, amount: amount, pct: pct };
+    if (kind === 'sub') m.hasSub = true;
   });
 
   (sheetRows.detail || []).forEach(function (r) {
@@ -185,7 +247,22 @@ function rowsToStore_(sheetRows, properties, rules) {
     if (kind === 'line' && key === '9010') addBudgetMonths_(b.lines, '6110', months);   // saved before corporate allocations moved to 6110
     else if (kind === 'line') addBudgetMonths_(b.lines, key, months);
     else if (kind === 'gl') b.gl[key] = { name: String(r[4]), months: months };
-    else if (kind === 'daily') b.daily[dateText_(r[3])] = { gross: months[0], banquet: months[1] };
+    else if (kind === 'glzero') {
+      let names = {};
+      try { names = JSON.parse(String(r[4] || '{}')); } catch (e) { names = {}; }
+      Object.keys(names).forEach(function (code) {
+        if (!b.gl[code]) b.gl[code] = { name: String(names[code]), months: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
+      });
+    } else if (kind === 'days') {
+      let days = {};
+      try { days = JSON.parse(String(r[4] || '{}')); } catch (e) { days = {}; }
+      const month = periodText_(r[3]);
+      (days.gross || []).forEach(function (v, i) {
+        if (v == null && (days.banquet || [])[i] == null) return;
+        b.daily[month + '-' + String(i + 1).padStart(2, '0')] = { gross: Number(v) || 0, banquet: Number((days.banquet || [])[i]) || 0 };
+      });
+    }
+    else if (kind === 'daily') b.daily[dateText_(r[3])] = { gross: months[0], banquet: months[1] };   // saved before the 'days' rows
   });
 
   (sheetRows.tags || []).forEach(function (r) {
@@ -204,15 +281,19 @@ function rowsToStore_(sheetRows, properties, rules) {
   Object.keys(store.actuals).forEach(function (code) {
     if (!known[code]) store.properties.push({ code: code, name: code, active: true });
   });
-  // Sales and beverage cost sub-lines (see COS_SUB_LINES): actuals from the
-  // sub-account detail, budgets from the GL rows.
+  // Sales and beverage cost sub-lines (see COS_SUB_LINES): actuals are saved
+  // with them (from uploads before that, they come from the detail when it is
+  // loaded); budgets add them from the GL rows.
   Object.keys(store.actuals).forEach(function (prop) {
     Object.keys(store.actuals[prop]).forEach(function (period) {
+      const m = store.actuals[prop][period];
+      const hasSub = m.hasSub;
+      delete m.hasSub;
       const det = store.detail[prop] && store.detail[prop][period];
-      if (!det) return;
+      if (!det || hasSub) return;
       const byCode = {};
       det.forEach(function (d) { byCode[d.code] = (byCode[d.code] || 0) + d.amount; });
-      addCosSubLines_(store.actuals[prop][period].lines, function (c) { return byCode[c]; });
+      addCosSubLines_(m.lines, function (c) { return byCode[c]; });
     });
   });
   Object.keys(store.budgets).forEach(function (prop) {
@@ -229,6 +310,83 @@ function rowsToStore_(sheetRows, properties, rules) {
     });
   });
   return store;
+}
+
+/* ------------------------------------------------- moving older data over */
+
+/**
+ * Budget rows saved before the compact layout: the day-by-day rows become one
+ * 'days' row per month, and GL rows budgeted at zero all year one 'glzero'
+ * row. Returns the new rows, or null when there is nothing to change.
+ */
+function compactBudgetRows_(rows) {
+  const groups = {}, order = [];
+  rows.forEach(function (r) {
+    const k = Number(r[0]) + '|' + String(r[1]);
+    if (!groups[k]) { groups[k] = []; order.push(k); }
+    groups[k].push(r);
+  });
+  let changed = false;
+  const out = [];
+  order.forEach(function (k) {
+    const g = groups[k];
+    const daily = {}, zero = {}, keep = [];
+    let moved = 0;
+    g.forEach(function (r) {
+      const kind = String(r[2]);
+      if (kind === 'daily') { daily[dateText_(r[3])] = { gross: Number(r[5]) || 0, banquet: Number(r[6]) || 0 }; moved++; return; }
+      if (kind === 'gl' && r.slice(5, 17).every(function (v) { return !Number(v); })) {
+        zero[String(r[3])] = { name: String(r[4]), months: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
+        moved++;
+        return;
+      }
+      if (kind === 'glzero') {
+        let names = {};
+        try { names = JSON.parse(String(r[4] || '{}')); } catch (e) { names = {}; }
+        Object.keys(names).forEach(function (c) { zero[c] = { name: String(names[c]), months: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }; });
+        return;
+      }
+      if (kind === 'days') {
+        let days = {};
+        try { days = JSON.parse(String(r[4] || '{}')); } catch (e) { days = {}; }
+        const month = periodText_(r[3]);
+        (days.gross || []).forEach(function (v, i) {
+          if (v == null && (days.banquet || [])[i] == null) return;
+          daily[month + '-' + String(i + 1).padStart(2, '0')] = { gross: Number(v) || 0, banquet: Number((days.banquet || [])[i]) || 0 };
+        });
+        return;
+      }
+      keep.push(r);
+    });
+    if (!moved) { g.forEach(function (r) { out.push(r); }); return; }
+    changed = true;
+    keep.concat(budgetToRows_({ year: Number(g[0][0]), lines: {}, gl: zero, daily: daily }, String(g[0][1])))
+      .forEach(function (r) { out.push(r); });
+  });
+  return changed ? out : null;
+}
+
+/** Sub-line rows for Actuals months saved before sub-lines were kept there, from their detail. */
+function missingSubLineRows_(actualsRows, detailRows) {
+  const has = {}, first = {};
+  actualsRows.forEach(function (r) {
+    const k = String(r[1]) + '|' + periodText_(r[0]);
+    if (String(r[5]) === 'sub') has[k] = true;
+    if (!first[k]) first[k] = r;
+  });
+  const det = {};
+  detailRows.forEach(function (r) {
+    const k = String(r[1]) + '|' + periodText_(r[0]);
+    (det[k] = det[k] || []).push({ code: String(r[3]), amount: Number(r[5]) || 0 });
+  });
+  const out = [];
+  Object.keys(det).forEach(function (k) {
+    const a = first[k];
+    if (has[k] || !a) return;
+    subLineRows_(periodText_(a[0]), String(a[1]), det[k], String(a[8] || 'settled'), dateText_(a[9]), String(a[10] || ''))
+      .forEach(function (r) { out.push(r); });
+  });
+  return out;
 }
 
 /** Sheets may turn '2026-10' into a Date; always read periods back as 'YYYY-MM'. */

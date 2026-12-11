@@ -42,7 +42,6 @@ const MA_GROUP_ORDER = ['Tequila', 'Mezcal', 'Sotol', 'Rum', 'Bourbon', 'Rye', '
   'Amaro', 'Aperitif', 'Brandy', 'Cognac', 'Sherry', 'NA Bev', 'Absinthe', 'Liquor', 'Wine', 'Beer', 'Not in inventory'];
 const MA_PARTS = ['inventory', 'toast', 'menu', 'guidelines'];
 const MA_PART_LABELS = { inventory: 'Inventory', toast: 'Toast', menu: 'R365 recipes', guidelines: 'Guidelines' };
-const MA_REQUEST_STATUSES = ['Requested', 'Ordered', 'Declined', 'Done'];
 /** The two flags, as stored. */
 const MA_YES = 'Yes', MA_NO = 'No', MA_OK = 'OK', MA_UPDATE = 'Needs update';
 
@@ -205,7 +204,7 @@ function maRecipeItemNames_(recipe) {
  * keep their flags and Toast price; new items start at No / Needs update.
  * @return {{ items: [], added: [names], dropped: [names], kept: number }}
  */
-function maApplyInventory_(onFile, parsed) {
+function maApplyInventory_(onFile, parsed, at) {
   const was = {};
   (onFile || []).forEach(function (i) { was[maSame_(i.name)] = i; });
   const now = {}, added = [];
@@ -214,7 +213,9 @@ function maApplyInventory_(onFile, parsed) {
     const o = was[maSame_(p.name)];
     now[maSame_(p.name)] = true;
     if (o) kept++; else added.push(p.name);
-    return Object.assign({}, p, { recipe: o ? o.recipe : MA_NO, toast: o ? o.toast : MA_UPDATE, button: o ? o.button : '', price: o ? o.price : '' });
+    // Added: when the item first appeared. Blank for the items of a property's first upload, which are not new.
+    return Object.assign({}, p, { recipe: o ? o.recipe : MA_NO, toast: o ? o.toast : MA_UPDATE, button: o ? o.button : '', price: o ? o.price : '',
+      added: o ? (o.added || '') : ((onFile || []).length ? String(at || '') : '') });
   });
   const dropped = (onFile || []).filter(function (o) { return !now[maSame_(o.name)]; }).map(function (o) { return o.name; });
   return { items: items, added: added, dropped: dropped, kept: kept };
@@ -446,7 +447,7 @@ function maButtonPour_(it, s) {
 
 /**
  * The audit of one property, from its list.
- * @param {Object} d { property, items: [list rows], guidelines, requests: [] }
+ * @param {Object} d { property, items: [list rows], guidelines, inventoryAt: when the latest inventory was saved }
  * @return {Object} { counts, sections: { key: rows[] }, settings, totals }
  */
 function maBuildAudit_(d) {
@@ -455,7 +456,7 @@ function maBuildAudit_(d) {
   const lowerSet = function (obj) { const o = {}; Object.keys(obj || {}).forEach(function (k) { o[maSame_(k)] = obj[k]; }); return o; };
   const ignore = lowerSet(L.ignore), d86 = lowerSet(L.d86), dnu = lowerSet(L.dnu);
   const sec = {};
-  ['toast', 'recipe', 'price', 'costUnit', 'lists', 'requests'].forEach(function (k) { sec[k] = []; });
+  ['toast', 'recipe', 'price', 'costUnit', 'lists', 'newProducts'].forEach(function (k) { sec[k] = []; });
   let seq = 0;
   const add = function (key, row) { row.id = key + ':' + (++seq); sec[key].push(row); return row; };
   const prefix = s.r365Prefix || d.property;
@@ -519,13 +520,16 @@ function maBuildAudit_(d) {
     }
   });
 
-  (d.requests || []).forEach(function (r) {
-    if (r.status === 'Declined' || r.status === 'Done') return;
-    const it = byName[maSame_(r.r365Name || r.item)] || null;
-    const stage = !it ? 'not in R365 yet' : it.toast !== MA_OK ? 'in R365, not in Toast' : it.recipe !== MA_YES ? 'in Toast, no recipe' : 'in Toast with a recipe';
-    add('requests', { group: it ? it.group : 'Not in inventory', id2: r.id, item: r.item, item365: it ? it.name : '', status: r.status, stage: stage,
-      done: !!(it && it.toast === MA_OK && it.recipe === MA_YES), requested: r.requestedAt, vendor: r.vendor });
-  });
+  // New products: the items the latest inventory upload added, for information.
+  if (d.inventoryAt) {
+    items.forEach(function (it) {
+      if (!it.added || it.added !== d.inventoryAt) return;
+      const inToast = it.toast === MA_OK, linked = it.recipe === MA_YES;
+      add('newProducts', { group: it.group, item: it.name, uom: it.uom, qty: it.qty, cost: it.cost, value: maRound2_(it.qty * it.cost),
+        inToast: inToast, linked: linked, done: inToast && linked,
+        stage: inToast && linked ? 'in Toast with a recipe' : inToast ? 'in Toast, no recipe' : linked ? 'recipe linked, not in Toast' : 'not in Toast, no recipe' });
+    });
+  }
 
   const counts = {};
   Object.keys(sec).forEach(function (k) { counts[k] = sec[k].length; });
@@ -569,19 +573,16 @@ function maMenuItemCsv_(rows) {
 }
 
 /* ================================================================ sheet rows */
-/* Layouts are in Store.gs (SHEETS.bevAudit, bevRequests). */
+/* The layout is in Store.gs (SHEETS.bevAudit). */
 
 function maItemRow_(property, i) {
   return [property, i.name, i.uom, i.cost, i.qty, i.cat1, i.cat2, i.cat3, i.recipe === MA_YES ? MA_YES : MA_NO,
-    i.toast === MA_OK ? MA_OK : MA_UPDATE, i.toast === MA_OK ? (i.button || '') : '', i.toast === MA_OK && i.price !== '' && i.price != null ? i.price : ''];
+    i.toast === MA_OK ? MA_OK : MA_UPDATE, i.toast === MA_OK ? (i.button || '') : '', i.toast === MA_OK && i.price !== '' && i.price != null ? i.price : '',
+    i.added || ''];
 }
 function maItemFromRow_(r) {
   return { name: String(r[1]), uom: String(r[2]), cost: Number(r[3]) || 0, qty: Number(r[4]) || 0, cat1: String(r[5]), cat2: String(r[6]), cat3: String(r[7]),
     recipe: String(r[8]) === MA_YES ? MA_YES : MA_NO, toast: String(r[9]) === MA_OK ? MA_OK : MA_UPDATE,
-    button: String(r[9]) === MA_OK ? String(r[10] == null ? '' : r[10]) : '', price: r[11] === '' || r[11] == null ? '' : Number(r[11]) };
-}
-function maRequestRow_(q) { return [q.id, q.property, q.status, q.item, q.format, q.price === '' || q.price == null ? '' : q.price, q.vendor, q.r365Name, q.requestedAt, q.requestedBy, q.notes]; }
-function maRequestFromRow_(r) {
-  return { id: String(r[0]), property: String(r[1]), status: String(r[2]), item: String(r[3]), format: String(r[4]), price: r[5] === '' ? '' : Number(r[5]),
-    vendor: String(r[6]), r365Name: String(r[7]), requestedAt: String(r[8]), requestedBy: String(r[9]), notes: String(r[10]) };
+    button: String(r[9]) === MA_OK ? String(r[10] == null ? '' : r[10]) : '', price: r[11] === '' || r[11] == null ? '' : Number(r[11]),
+    added: r[12] instanceof Date ? r[12].toISOString() : String(r[12] == null ? '' : r[12]) };
 }

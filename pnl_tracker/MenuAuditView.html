@@ -50,7 +50,7 @@
           <div class="card stat"><div class="label">In Toast</div><div class="value">{{ maAudit.totals.toastOk }}</div><div class="sub">under the right name</div></div>
           <div class="card stat"><div class="label">Recipe linked</div><div class="value">{{ maAudit.totals.linked }}</div><div class="sub">of {{ maAudit.totals.items }} items</div></div>
           <a v-for="s in maSections" :key="s.key" class="card stat" :href="'#ma-' + s.key" style="text-decoration:none;color:inherit">
-            <div class="label">{{ s.title }}</div><div class="value" :class="{ bad: s.rows.length && s.key !== 'requests' }">{{ s.rows.length }}</div></a>
+            <div class="label">{{ s.title }}</div><div class="value" :class="{ bad: s.rows.length && !s.info }">{{ s.rows.length }}</div></a>
         </div>
 
         <div v-for="s in maSections" :key="s.key" :id="'ma-' + s.key" class="card flush" v-show="s.rows.length">
@@ -97,7 +97,7 @@
           <thead><tr><th>Inventory item</th><th>Category</th><th>Unit</th><th>Cost</th><th>On hand</th><th>Recipe linked</th><th>Toast</th><th>Toast button</th><th>Toast price</th></tr></thead>
           <tbody>
             <tr v-for="i in maItemsShown" :key="i.name">
-              <td><b>{{ i.name }}</b></td><td class="muted">{{ i.cat2 || i.cat1 }}</td><td class="muted">{{ i.uom }}</td><td>${{ i.cost.toFixed(2) }}</td><td>{{ qty(i.qty) }}</td>
+              <td><b>{{ i.name }}</b> <span v-if="i.added && ma.rep.parts.inventory && i.added === ma.rep.parts.inventory.at" class="badge preliminary">new</span></td><td class="muted">{{ i.cat2 || i.cat1 }}</td><td class="muted">{{ i.uom }}</td><td>${{ i.cost.toFixed(2) }}</td><td>{{ qty(i.qty) }}</td>
               <td><label v-if="maCanEdit"><input type="checkbox" :checked="i.recipe === 'Yes'" :disabled="ma.items.saving[i.name]" @change="maSetItem(i, { recipe: $event.target.checked ? 'Yes' : 'No' })" :aria-label="'Recipe linked: ' + i.name">
                   <span :class="i.recipe === 'Yes' ? 'good' : 'bad'">{{ i.recipe === 'Yes' ? 'Linked' : 'Needs linking' }}</span></label>
                 <span v-else :class="i.recipe === 'Yes' ? 'good' : 'bad'">{{ i.recipe === 'Yes' ? 'Linked' : 'Needs linking' }}</span></td>
@@ -122,7 +122,7 @@
       <div class="head"><h2>What is on file</h2><span class="muted">The latest upload of each part, per property</span></div>
       <div class="scroll">
         <table class="ma-table">
-          <thead><tr><th>Property</th><th v-for="p in ['inventory','toast','menu','guidelines']" :key="p">{{ ma.home.partLabels[p] }}</th><th>Items</th><th>In Toast</th><th>Recipe linked</th><th>Open requests</th></tr></thead>
+          <thead><tr><th>Property</th><th v-for="p in ['inventory','toast','menu','guidelines']" :key="p">{{ ma.home.partLabels[p] }}</th><th>Items</th><th>In Toast</th><th>Recipe linked</th><th>New products</th></tr></thead>
           <tbody>
             <tr v-for="p in maProperties" :key="p.code" class="clickable" @click="ma.property = p.code; maPropertyChanged()" :class="{ 'ma-sel': p.code === ma.property }">
               <td><b>{{ p.name }}</b></td>
@@ -130,7 +130,7 @@
                 <template v-if="p.parts[part]">{{ maDay(p.parts[part].at) }}<div class="muted">{{ p.parts[part].summary || p.parts[part].rows + ' rows' }} · {{ p.parts[part].by }}</div></template>
                 <span v-else class="muted">—</span></td>
               <td>{{ p.counts.items || '' }}</td><td>{{ p.counts.items ? p.counts.toastOk : '' }}</td><td>{{ p.counts.items ? p.counts.linked : '' }}</td>
-              <td>{{ p.openRequests || '' }}</td>
+              <td>{{ p.counts.newProducts || '' }}</td>
             </tr>
           </tbody>
         </table>
@@ -205,43 +205,6 @@
         </div>
       </div>
     </template>
-  </template>
-
-  <!-- ------------------------------ REQUESTS ------------------------------ -->
-  <template v-if="ma.sub === 'requests' && ma.home">
-    <div class="row"><h1>New product requests · {{ maPropName(ma.property) }}</h1></div>
-    <div class="card" v-if="maCanEdit" style="display:flex;flex-direction:column;gap:10px">
-      <h2>Request a product</h2>
-      <div class="controls">
-        <div class="field"><label for="ma-q-item">Product</label><input id="ma-q-item" type="text" v-model="ma.req.form.item" style="min-width:260px"></div>
-        <div class="field"><label for="ma-q-fmt">Format</label><input id="ma-q-fmt" type="text" v-model="ma.req.form.format" placeholder="BTL (750 ML)"></div>
-        <div class="field"><label for="ma-q-price">Price ($)</label><input id="ma-q-price" type="number" step="any" v-model="ma.req.form.price" style="width:100px"></div>
-        <div class="field"><label for="ma-q-vendor">Vendor</label><input id="ma-q-vendor" type="text" v-model="ma.req.form.vendor"></div>
-        <div class="field"><label for="ma-q-r365">R365 name (once known)</label><input id="ma-q-r365" type="text" v-model="ma.req.form.r365Name" style="min-width:220px"></div>
-        <div class="field"><label for="ma-q-notes">Notes</label><input id="ma-q-notes" type="text" v-model="ma.req.form.notes"></div>
-        <button @click="maSaveRequest()" :disabled="ma.req.saving || !ma.req.form.item.trim()">Add</button>
-      </div>
-    </div>
-    <div v-if="ma.repLoading" class="muted"><span class="spin"></span>Loading…</div>
-    <div class="card flush" v-else-if="ma.rep">
-      <div class="head"><h2>Requests</h2><span class="muted">Each open request is followed on the item list: in R365, in Toast, with a recipe</span></div>
-      <div v-if="!(ma.rep.requests || []).length" class="empty">No requests for this property.</div>
-      <div class="scroll" v-else>
-        <table class="ma-table">
-          <thead><tr><th>Product</th><th>Format</th><th>Price</th><th>Vendor</th><th>R365 name</th><th>Requested</th><th>Status</th><th>Where it is</th><th class="no-print"></th></tr></thead>
-          <tbody>
-            <tr v-for="q in ma.rep.requests" :key="q.id">
-              <td><b>{{ q.item }}</b><div class="muted" v-if="q.notes">{{ q.notes }}</div></td><td>{{ q.format }}</td><td>{{ q.price === '' ? '' : '$' + q.price }}</td><td>{{ q.vendor }}</td>
-              <td>{{ q.r365Name }}</td><td>{{ maDay(q.requestedAt) }}<div class="muted">{{ q.requestedBy }}</div></td>
-              <td><select v-if="maCanEdit" :value="q.status" @change="maSaveRequest(Object.assign({}, q, { status: $event.target.value }))" :aria-label="'Status of ' + q.item">
-                  <option v-for="st in ma.rep.statuses" :key="st" :value="st">{{ st }}</option></select><span v-else>{{ q.status }}</span></td>
-              <td>{{ (maRequests().filter(r => r.id2 === q.id)[0] || {}).stage || '' }}</td>
-              <td class="no-print"><button v-if="maCanEdit" class="link small" @click="maRemoveRequest({ id2: q.id, item: q.item })" :aria-label="'Delete ' + q.item">×</button></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
   </template>
 
 </template>

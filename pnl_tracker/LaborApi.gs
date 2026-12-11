@@ -159,8 +159,10 @@ function commitLaborUpload(csvText, fileName, mapping) {
     ['laborWeeks', 'laborJobs', 'laborItems'].forEach(function (key, i) {
       const rows = [weekRows, jobRows, itemRows][i];
       const current = readDataRows_(ss, key);
-      if (current.some(isDropped)) writeDataRows_(ss, key, current.filter(function (r) { return !isDropped(r); }).concat(rows));
-      else appendDataRows_(ss, key, rows);
+      if (current.some(isDropped)) {
+        const kept = current.filter(function (r) { return !isDropped(r); }).concat(rows);
+        writeDataRows_(ss, key, key === 'laborItems' ? kept.sort(byWeekThenProperty_) : kept);   // one week stays one block
+      } else appendDataRows_(ss, key, rows);
     });
 
     // Remember the location mapping and the group of every new job code.
@@ -211,7 +213,7 @@ function getLaborWeek(property, week) {
   const w = weeks.filter(function (x) { return x.week === week; })[0];
   if (!w) return safe_({ report: null, isAdmin: role === 'admin' });
   const jobs = laborJobsByWeek_(readLaborJobs_(ss).filter(function (j) { return j.property === property; }));
-  const items = readDataRows_(ss, 'laborItems').filter(function (r) { return String(r[1]) === property && laborDate_(r[0]) === week; });
+  const items = readDataRowsFor_(ss, 'laborItems', 1, week, laborDate_).filter(function (r) { return String(r[1]) === property; });
   // Recent = past weeks in the 8 weeks before this one: older weeks say little about this week's needs.
   const since = laborAddDays_(week, -7 * 8);
   const recent = weeks.filter(function (x) { return x.week < week && x.week >= since && x.stage === 'actual'; })

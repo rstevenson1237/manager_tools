@@ -1,17 +1,19 @@
 /*******************************************************************************
  * MenuAuditApi.gs — the beverage menu audit's endpoints. The logic is in
  * MenuAudit.gs; this file reads and writes Bev Audit (one row per beverage
- * inventory item per property), Bev Guidelines and Bev Requests.
+ * inventory item per property) and Bev Guidelines.
  *
  * WHO CAN DO WHAT (the audit is run at regional level)
  *   read      admins, viewers, inventory reviewers
  *   change    admins and inventory reviewers: upload, set a flag by hand,
- *             edit the guidelines, keep the requests
+ *             edit the guidelines
  *
  * UPLOADS. The inventory replaces the property's list (items still stocked
  * keep their flags). The Toast and R365 menu item exports only set the flags
  * on that list; neither file is kept. Each upload adds one row to Uploads,
- * which is where the date of each part is read from.
+ * which is where the date of each part is read from. An item the inventory
+ * adds is stamped with that upload's time, so the report can call out the
+ * new products of the latest inventory.
  ******************************************************************************/
 
 /** ------------------------------------------------------------- access */
@@ -44,9 +46,9 @@ function readMenuGuidelines_(ss, property) {
 }
 const MA_UPLOAD_FORMAT = 'menu audit: ';
 /** One row in Uploads for each menu audit upload or guideline save. */
-function logMenuUpload_(ss, fileName, part, property, rows, summary) {
+function logMenuUpload_(ss, fileName, part, property, rows, summary, at) {
   const id = Utilities.getUuid().slice(0, 8);
-  appendDataRow_(ss, 'uploads', [id, new Date().toISOString(), currentUserEmail_(), String(fileName || ''), MA_UPLOAD_FORMAT + part, '', '', property, rows, summary || '']);
+  appendDataRow_(ss, 'uploads', [id, at || new Date().toISOString(), currentUserEmail_(), String(fileName || ''), MA_UPLOAD_FORMAT + part, '', '', property, rows, summary || '']);
   return id;
 }
 /** The latest upload of each part, from Uploads: { 'property|part': { file, at, by, rows, summary } }. */
@@ -56,7 +58,7 @@ function readMenuParts_(ss) {
     const fmt = String(r[4]);
     if (fmt.indexOf(MA_UPLOAD_FORMAT) !== 0) return;
     const part = fmt.slice(MA_UPLOAD_FORMAT.length), k = String(r[7]) + '|' + part;
-    const at = String(r[1]);
+    const at = r[1] instanceof Date ? r[1].toISOString() : String(r[1]);
     if (!out[k] || at > out[k].at) out[k] = { file: String(r[3]), at: at, by: String(r[2]), rows: Number(r[8]) || 0, summary: String(r[9]) };
   });
   return out;
@@ -65,9 +67,6 @@ function menuPartsOf_(parts, property) {
   const mine = {};
   MA_PARTS.forEach(function (p) { mine[p] = parts[property + '|' + p] || null; });
   return mine;
-}
-function readMenuRequests_(ss, property) {
-  return readDataRows_(ss, 'bevRequests').map(maRequestFromRow_).filter(function (q) { return !property || q.property === property; });
 }
 
 /** Properties: configured ones plus any with menu audit items. */
@@ -84,23 +83,23 @@ function menuProperties_(ss, config) {
 
 /** ------------------------------------------------------------- home */
 
-/** Every property, with the date of each part, its counts and its open requests. */
+/** Every property, with the date of each part and its counts (new products: added by the latest inventory). */
 function getMenuAuditHome() {
   const ss = dataSpreadsheet_();
   const access = menuAccess_(ss);
   const config = readConfig_(ss);
   const parts = readMenuParts_(ss);
-  const requests = readMenuRequests_(ss, null);
   const counts = {};
   readDataRows_(ss, 'bevAudit').map(function (r) { return [String(r[0]), maItemFromRow_(r)]; }).forEach(function (x) {
-    const c = counts[x[0]] = counts[x[0]] || { items: 0, toastOk: 0, linked: 0 };
+    const c = counts[x[0]] = counts[x[0]] || { items: 0, toastOk: 0, linked: 0, newProducts: 0 };
     c.items++;
     if (x[1].toast === MA_OK) c.toastOk++;
     if (x[1].recipe === MA_YES) c.linked++;
+    const inv = parts[x[0] + '|inventory'];
+    if (inv && x[1].added && x[1].added === inv.at) c.newProducts++;
   });
   const props = menuProperties_(ss, config).map(function (p) {
-    return Object.assign({}, p, { parts: menuPartsOf_(parts, p.code), counts: counts[p.code] || { items: 0, toastOk: 0, linked: 0 },
-      openRequests: requests.filter(function (q) { return q.property === p.code && q.status !== 'Declined' && q.status !== 'Done'; }).length });
+    return Object.assign({}, p, { parts: menuPartsOf_(parts, p.code), counts: counts[p.code] || { items: 0, toastOk: 0, linked: 0, newProducts: 0 } });
   });
   return safe_({ canEdit: access.canEdit, isAdmin: access.role === 'admin', properties: props, partLabels: MA_PART_LABELS });
 }
@@ -108,7 +107,7 @@ function getMenuAuditHome() {
 /** ------------------------------------------------------------- uploads */
 
 /** Read a CSV, work out which upload it is, and what it would do to the list on file. Writes nothing. */
-function menuUploadPlan_(ss, csvText, property) {
+function menuUploadPlan_(ss, csvText, property, at) {
   const rows = Utilities.parseCsv(String(csvText || '').replace(/^﻿/, ''));
   const part = maDetectPart_(rows);
   if (!part) throw new Error('Not recognised. Upload the R365 inventory export (Variance Details), the Toast Menu Item Export, or the R365 Menu Items export.');
@@ -117,7 +116,7 @@ function menuUploadPlan_(ss, csvText, property) {
   const plan = { part: part, onFile: onFile.length, warnings: [], guidelines: guidelines };
   if (part === 'inventory') {
     const p = maParseInventory_(rows);
-    const r = maApplyInventory_(onFile, p.items);
+    const r = maApplyInventory_(onFile, p.items, at);
     return Object.assign(plan, { items: r.items, warnings: p.warnings, rows: r.items.length,
       summary: { added: r.added, dropped: r.dropped, kept: r.kept, skipped: p.skipped } });
   }
@@ -170,7 +169,8 @@ function commitMenuUpload(csvText, fileName, property) {
   try { lock.waitLock(30000); }
   catch (e) { throw new Error('Another upload is being saved. Try again in a moment.'); }
   try {
-    const plan = menuUploadPlan_(ss, csvText, property);
+    const at = new Date().toISOString();   // the upload's time, also the Added stamp of new items
+    const plan = menuUploadPlan_(ss, csvText, property, at);
     if (!plan.items) throw new Error(plan.warnings[0]);
     writeMenuItems_(ss, property, plan.items);
     // The R365 prefix is needed for the menu item import; remember it the first time it is seen.
@@ -180,7 +180,7 @@ function commitMenuUpload(csvText, fileName, property) {
       writeMenuGuidelines_(ss, property, g);
     }
     const summary = menuSummaryText_(plan);
-    const id = logMenuUpload_(ss, fileName, plan.part, property, plan.rows, summary);
+    const id = logMenuUpload_(ss, fileName, plan.part, property, plan.rows, summary, at);
     SpreadsheetApp.flush();
     return safe_({ part: plan.part, rows: plan.rows, summary: summary, uploadId: id });
   } finally {
@@ -253,44 +253,6 @@ function saveMenuGuidelines(property, input, source) {
   }
 }
 
-/** Editors. Add or update a new product request. */
-function saveMenuRequest(q) {
-  const ss = dataSpreadsheet_();
-  requireMenuEditor_(ss);
-  q = q || {};
-  const property = menuProperty_(q.property);
-  const item = String(q.item || '').trim();
-  if (!item) throw new Error('Name the product.');
-  const status = MA_REQUEST_STATUSES.indexOf(q.status) !== -1 ? q.status : 'Requested';
-  const price = q.price === '' || q.price == null ? '' : Number(q.price);
-  if (price !== '' && !isFinite(price)) throw new Error('The price must be a number.');
-  const lock = LockService.getScriptLock();
-  lock.waitLock(30000);
-  try {
-    const all = readMenuRequests_(ss, null);
-    const old = q.id ? all.filter(function (x) { return x.id === q.id; })[0] : null;
-    const row = { id: old ? old.id : Utilities.getUuid().slice(0, 8), property: property, status: status, item: item, format: String(q.format || '').trim(),
-      price: price, vendor: String(q.vendor || '').trim(), r365Name: String(q.r365Name || '').trim(),
-      requestedAt: old ? old.requestedAt : new Date().toISOString(), requestedBy: old ? old.requestedBy : currentUserEmail_(), notes: String(q.notes || '').trim() };
-    const rows = all.filter(function (x) { return !old || x.id !== old.id; }).concat([row]);
-    writeDataRows_(ss, 'bevRequests', rows.map(maRequestRow_));
-    return safe_(row);
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-/** Editors. Delete a request. */
-function removeMenuRequest(id) {
-  const ss = dataSpreadsheet_();
-  requireMenuEditor_(ss);
-  const rows = readDataRows_(ss, 'bevRequests');
-  const kept = rows.filter(function (r) { return String(r[0]) !== String(id); });
-  if (kept.length === rows.length) return { removed: false };
-  writeDataRows_(ss, 'bevRequests', kept);
-  return { removed: true };
-}
-
 /** ------------------------------------------------------------- report */
 
 /** The property's list, its audit and the date of each part. */
@@ -301,11 +263,11 @@ function getMenuAuditReport(property) {
   const parts = menuPartsOf_(readMenuParts_(ss), property);
   const guidelines = readMenuGuidelines_(ss, property);
   const items = readMenuItems_(ss, property);
-  const requests = readMenuRequests_(ss, property);
   const missing = ['inventory', 'toast', 'menu'].filter(function (p) { return !parts[p]; });
   // A Toast or recipe file older than the inventory leaves the newer items at Needs update / No.
   const stale = ['toast', 'menu'].filter(function (p) { return parts[p] && parts.inventory && parts[p].at < parts.inventory.at; });
-  const audit = items.length ? maBuildAudit_({ property: property, items: items, guidelines: guidelines || maDefaultGuidelines_(), requests: requests }) : null;
+  const audit = items.length ? maBuildAudit_({ property: property, items: items, guidelines: guidelines || maDefaultGuidelines_(),
+    inventoryAt: parts.inventory ? parts.inventory.at : '' }) : null;
   return safe_({ property: property, canEdit: access.canEdit, parts: parts, missing: missing, stale: stale, guidelinesOnFile: !!guidelines,
-    audit: audit, items: items, partLabels: MA_PART_LABELS, requests: requests, statuses: MA_REQUEST_STATUSES });
+    audit: audit, items: items, partLabels: MA_PART_LABELS });
 }

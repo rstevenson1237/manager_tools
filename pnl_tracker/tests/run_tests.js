@@ -606,6 +606,165 @@ test('the workbook forecast is checked against R365', () => {
   assert.ok(/looks like a percentage/.test(f.detail) && /sign is reversed/.test(f.detail));
 });
 
+/* ------------------------------------------------------------ storage layout */
+console.log('Storage');
+
+/** A budget's rows the way versions before the compact layout saved them: every GL row, one row per day. */
+function legacyBudgetRows(b, prop) {
+  const blank = n => new Array(n).fill('');
+  const rows = [];
+  Object.keys(b.lines).forEach(k => rows.push([b.year, prop, 'line', k, ''].concat(b.lines[k])));
+  Object.keys(b.gl).forEach(c => rows.push([b.year, prop, 'gl', c, b.gl[c].name].concat(b.gl[c].months)));
+  Object.keys(b.daily).sort().forEach(d => rows.push([b.year, prop, 'daily', d, '', b.daily[d].gross, b.daily[d].banquet].concat(blank(10))));
+  return rows;
+}
+const zeroLinen = () => g.parseBudgetSheets_(budgetSheets({ over: { 'Linen and Linen Rental': 0 }, dec: true }));
+
+test('a budget is saved compactly: one row per month of daily sales, one row for the GL rows at zero', () => {
+  const b = zeroLinen();
+  const rows = g.budgetToRows_(b, 'TST1');
+  const kinds = {}; rows.forEach(r => { kinds[r[2]] = (kinds[r[2]] || 0) + 1; });
+  same([kinds.daily, kinds.days, kinds.glzero], [undefined, 2, 1], 'October and December');
+  assert.ok(!rows.some(r => r[2] === 'gl' && r[3] === '7165'), 'no row of twelve zeros');
+  const back = g.rowsToStore_({ budget: rows }, [], {}).budgets.TST1[2026];
+  same(back.daily, b.daily, 'every day comes back');
+  same(Object.keys(back.gl).sort(), Object.keys(b.gl).sort(), 'the GL rows at zero are still known');
+  same(back.gl['7165'], { name: 'Linen and Linen Rental', months: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] });
+  assert.ok(rows.length < legacyBudgetRows(b, 'TST1').length / 2, rows.length + ' rows');
+});
+
+test('budget rows saved the old way read the same, and are moved over', () => {
+  const b = zeroLinen();
+  const legacy = legacyBudgetRows(b, 'TST1');
+  const read = rows => { const x = g.rowsToStore_({ budget: rows }, [], {}).budgets.TST1[2026]; return [x.lines, x.gl, x.daily]; };
+  const compact = g.compactBudgetRows_(legacy);
+  same(read(compact), read(legacy));
+  same(read(legacy), read(g.budgetToRows_(b, 'TST1')));
+  same(g.compactBudgetRows_(compact), null, 'nothing left to move');
+  same(g.compactBudgetRows_(g.budgetToRows_(b, 'TST1')), null);
+});
+
+test('the sales and beverage cost sub-lines are saved in Actuals: no view needs Detail for them', () => {
+  const r = g.parsedToRows_(parse(sideBySide('10/31/2026', [['TST1 - Sample Grill', amounts(1)]])), '2026-11-03', 'u', 15);
+  const subs = r.actuals.filter(x => x[5] === 'sub');
+  same(subs.map(x => x[2]).sort(), ['4110', '4310', '4510', '5300', '5500']);
+  const withDetail = g.rowsToStore_({ actuals: r.actuals, detail: r.detail }, [], {}).actuals.TST1['2026-10'].lines;
+  const without = g.rowsToStore_({ actuals: r.actuals, detail: [] }, [], {}).actuals.TST1['2026-10'].lines;
+  same(without, withDetail);
+  same([without['5300'].parent, without['4110'].parent, without['5300'].kind], ['5185', '4100', 'sub']);
+  // Months saved before: the sub-lines come from Detail, and the move adds them to Actuals.
+  const old = r.actuals.filter(x => x[5] !== 'sub');
+  same(g.rowsToStore_({ actuals: old, detail: r.detail }, [], {}).actuals.TST1['2026-10'].lines, withDetail);
+  same(g.missingSubLineRows_(old, r.detail), subs);
+  same(g.missingSubLineRows_(r.actuals, r.detail), []);
+});
+
+test('Detail is sorted by property, then month; Labor Items by week, then property', () => {
+  const r = g.parsedToRows_(parse(sideBySide('10/31/2026', [['TST2 - Harbor House', amounts(1)], ['TST1 - Sample Grill', amounts(1)]])), '2026-11-03', 'u', 15);
+  assert.ok(g.isSorted_(r.detail, g.byPropertyThenPeriod_));
+  same(r.detail[0][1], 'TST1');
+  const items = [['2026-11-09', 'TST1'], ['2026-11-02', 'TST2'], ['2026-11-02', 'TST1']];
+  same(items.sort(g.byWeekThenProperty_), [['2026-11-02', 'TST1'], ['2026-11-02', 'TST2'], ['2026-11-09', 'TST1']]);
+});
+
+/* ------------------------------------------------- reading through the endpoints */
+console.log('Storage: endpoints (against the Apps Script stand-in)');
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const mock = require('./gas_mock');
+
+function app() {
+  const ctx = vm.createContext({ console: console, Math: Math, JSON: JSON, Date: Date });
+  mock.installGasMock(ctx, { user: 'robert.stevenson@atlasrestaurantgroup.com' });
+  ['Parse.gs', 'Budget.gs', 'Analysis.gs', 'Store.gs', 'Review.gs', 'InventoryRules.gs', 'InventoryCheck.gs', 'Labor.gs', 'Code.gs', 'Import.gs',
+    'InventoryApi.gs', 'LaborApi.gs'].forEach(f => vm.runInContext(fs.readFileSync(path.join(h.ROOT, f), 'utf8'), ctx, { filename: f }));
+  ctx.setup();
+  return ctx;
+}
+/** Apps Script starts every call afresh: forget what this "call" read. */
+const newCall = a => vm.runInContext('ROWS_MEMO_ = {}; VERSIONS_MEMO_ = null; CONFIG_MEMO_ = null;', a);
+const reads = (a, fn) => { const before = a.__stats.reads; const out = fn(); return { n: a.__stats.reads - before, out: out }; };
+const twoProps = () => sideBySide('10/31/2026', [['TST1 - Sample Grill', amounts(1)], ['TST2 - Harbor House', amounts(1.2)]]);
+
+test('a second call reads the P&L from the cache; a change is read again from the sheet', () => {
+  const a = app();
+  a.commitPnlUpload(twoProps(), 'pnl.csv', '2026-11-20');
+  newCall(a);
+  const first = reads(a, () => a.getPortfolio('2026-10', 'month'));
+  newCall(a);
+  const second = reads(a, () => a.getPortfolio('2026-10', 'month'));
+  same(second.out, first.out, 'the same report');
+  assert.ok(second.n < first.n, 'cached: ' + second.n + ' sheet reads against ' + first.n);
+  assert.ok(Object.keys(a.__cache).some(k => /^rows:actuals:/.test(k)));
+  newCall(a);
+  a.saveNote('TST1', '2026-10', 'Checked with the GM');
+  newCall(a);
+  const after = reads(a, () => a.getPeriodReport('TST1', '2026-10', 'month'));
+  same(after.out.note, 'Checked with the GM', 'the new note, not the cached tags');
+  // Without the cache the answer is the same.
+  newCall(a);
+  Object.keys(a.__cache).forEach(k => delete a.__cache[k]);
+  same(a.getPeriodReport('TST1', '2026-10', 'month'), after.out);
+});
+
+test('Detail is read for one property only, and only where a view uses it', () => {
+  const a = app();
+  a.commitPnlUpload(twoProps(), 'pnl.csv', '2026-11-20');
+  const ss = a.dataSpreadsheet_();
+  const all = a.readDataRows_(ss, 'detail');
+  assert.ok(a.isSorted_(all, a.byPropertyThenPeriod_));
+  newCall(a);
+  const tst2 = a.readDataRowsFor_(ss, 'detail', 2, 'TST2');
+  same(tst2, all.filter(r => r[1] === 'TST2'));
+  newCall(a);
+  const s = a.loadStore_(ss);
+  same([Object.keys(s.detail).length, s.actuals.TST1['2026-10'].lines['5300'].parent], [0, '5185'], 'no detail, sub-lines all the same');
+  newCall(a);
+  same(Object.keys(a.loadStore_(ss, { detail: 'TST1' }).detail), ['TST1']);
+});
+
+test('data saved by an older version moves to the current layout on first use', () => {
+  const a = app();
+  const ss = a.dataSpreadsheet_();
+  const b = zeroLinen();
+  const r = g.parsedToRows_(parse(twoProps()), '2026-11-20', 'u', 15);
+  const legacy = legacyBudgetRows(b, 'TST1');
+  a.writeDataRows_(ss, 'budget', legacy);
+  a.writeDataRows_(ss, 'actuals', r.actuals.filter(x => x[5] !== 'sub'));
+  a.writeDataRows_(ss, 'detail', r.detail.slice().reverse());
+  const blank = new Array(5).fill('');
+  a.writeDataRows_(ss, 'laborItems', [['2026-11-09', 'TST1', 'summary'].concat(blank, ['', '', '']), ['2026-11-02', 'TST1', 'summary'].concat(blank, ['', '', ''])]);
+  ss.getSheetByName('Detail').getRange(1, 7).setValue('');               // a heading lost
+  const before = g.rowsToStore_({ budget: legacy, actuals: r.actuals.filter(x => x[5] !== 'sub'), detail: r.detail }, [], {});
+  a.PropertiesService.getScriptProperties().setProperty('PNL_DATA_LAYOUT', '1');
+  newCall(a);
+  const ss2 = a.dataSpreadsheet_();
+  same(a.PropertiesService.getScriptProperties().getProperty('PNL_DATA_LAYOUT'), '2');
+  const budget = a.readDataRows_(ss2, 'budget');
+  same([budget.some(x => x[2] === 'daily'), budget.filter(x => x[2] === 'days').length, budget.filter(x => x[2] === 'glzero').length], [false, 2, 1]);
+  assert.ok(a.isSorted_(a.readDataRows_(ss2, 'detail'), a.byPropertyThenPeriod_));
+  same(a.readDataRows_(ss2, 'laborItems').map(x => x[0]), ['2026-11-02', '2026-11-09']);
+  same(ss2.getSheetByName('Detail').getRange(1, 7).getValue(), 'Upload ID');
+  const after = a.loadStore_(ss2);
+  same(after.actuals, before.actuals, 'sub-lines now in Actuals');
+  same(after.budgets, before.budgets);
+  newCall(a);
+  const rows = a.readDataRows_(ss2, 'actuals').length;
+  a.migrateData_(ss2);
+  same(a.readDataRows_(ss2, 'actuals').length, rows, 'running it again changes nothing');
+});
+
+test('the settings are read once per call', () => {
+  const a = app();
+  newCall(a);
+  const r = reads(a, () => { const ss = a.dataSpreadsheet_(); a.readConfig_(ss); a.readConfig_(ss); return a.roleOf_(ss); });
+  same([r.out, r.n], ['admin', 1]);
+  const ss = a.dataSpreadsheet_();
+  const c = a.readConfig_(ss); c.viewers.push('changed@example.com');
+  same(a.readConfig_(ss).viewers, [], 'each caller gets its own copy');
+  c.viewers = ['v@example.com']; a.writeConfig_(ss, c);
+  same(a.readConfig_(ss).viewers, ['v@example.com']);
+});
+
 console.log('\n' + passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));
 
 console.log('');

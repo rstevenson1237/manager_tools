@@ -71,7 +71,7 @@ console.log('Menu audit: the list');
 test('a first inventory: every item needs a recipe link and a Toast update', () => {
   const r = g.maApplyInventory_([], inv());
   same([r.items.length, r.added.length, r.dropped.length, r.kept], [18, 18, 0, 0]);
-  same(r.items[0], Object.assign({}, inv()[0], { recipe: 'No', toast: 'Needs update', button: '', price: '' }));
+  same(r.items[0], Object.assign({}, inv()[0], { recipe: 'No', toast: 'Needs update', button: '', price: '', added: '' }), 'a first upload has no new products');
 });
 
 test('Toast: OK with its price when a live button has the exact name, otherwise Needs update', () => {
@@ -106,10 +106,14 @@ test('R365: linked when an assigned recipe is named for the item', () => {
 test('a new inventory keeps the flags of items still stocked', () => {
   const before = list();
   const next = g.maParseInventory_(parse(S.inventoryCsv(S.INV.filter(r => r[0] !== 'TEQ Old Stock').concat([['MEZCAL New One', 'BTL (750 ML)', 60, 2, 0, 0, 'Liquor', 'Mezcal']])))).items;
-  const r = g.maApplyInventory_(before, next);
+  const r = g.maApplyInventory_(before, next, '2026-12-01T10:00:00.000Z');
   same([r.added, r.dropped, r.kept], [['MEZCAL New One'], ['TEQ Old Stock'], 17]);
   const f = flags(r.items);
   same([f['TEQ Alpha Reposado'], f['MEZCAL New One']], ['Yes/OK $20', 'No/Needs update']);
+  const added = n => r.items.filter(i => i.name === n)[0].added;
+  same([added('MEZCAL New One'), added('TEQ Alpha Reposado')], ['2026-12-01T10:00:00.000Z', ''], 'only the new item is stamped');
+  // The stamp stays with the item through the next upload.
+  same(g.maApplyInventory_(r.items, next, '2027-01-01T10:00:00.000Z').items.filter(i => i.name === 'MEZCAL New One')[0].added, '2026-12-01T10:00:00.000Z');
 });
 
 test('list rows round-trip through the sheet', () => {
@@ -204,13 +208,14 @@ test('cost and unit problems; property lists out of date', () => {
     'TEQ Set Anejo: Set price $15 an oz is now 27% pour cost ($4.00 an oz)']);
 });
 
-test('requests: followed from R365 to Toast to a recipe', () => {
-  const r = audit({ requests: [
-    { id: 'a', item: 'TEQ Brand New', status: 'Requested' }, { id: 'b', item: 'VODKA Missing Toast', status: 'Ordered' },
-    { id: 'c', item: 'Rum no recipe', r365Name: 'RUM No Recipe', status: 'Ordered' }, { id: 'd', item: 'TEQ Alpha Blanco', status: 'Ordered' },
-    { id: 'e', item: 'X', status: 'Declined' }] }).sections.requests;
-  same(r.map(x => x.item + ': ' + x.stage), ['TEQ Brand New: not in R365 yet', 'VODKA Missing Toast: in R365, not in Toast',
-    'Rum no recipe: in Toast, no recipe', 'TEQ Alpha Blanco: in Toast with a recipe']);
+test('new products: the items the latest inventory added, with where each has got', () => {
+  const at = '2026-12-01T10:00:00.000Z';
+  const stamp = { 'VODKA Missing Toast': at, 'RUM No Recipe': at, 'TEQ Alpha Blanco': at, 'TEQ Alpha Reposado': '2026-11-01T10:00:00.000Z' };
+  const items = list().map(i => Object.assign({}, i, { added: stamp[i.name] || '' }));
+  const r = audit({ items: items, inventoryAt: at }).sections.newProducts;
+  same(r.map(x => x.item + ': ' + x.stage).sort(), ['RUM No Recipe: in Toast, no recipe', 'TEQ Alpha Blanco: in Toast with a recipe',
+    'VODKA Missing Toast: not in Toast, no recipe']);
+  same(audit({ items: items }).sections.newProducts, [], 'no inventory date, nothing called out');
 });
 
 test('totals; rows group by category in the R365 order', () => {
@@ -258,10 +263,10 @@ const loaded = (user) => {
   return a;
 };
 
-test('setup adds one items tab, plus guidelines and requests', () => {
+test('setup adds one items tab, plus guidelines', () => {
   const n = app().dataSpreadsheet_().getSheets().map(s => s.getName());
-  ['Bev Audit', 'Bev Guidelines', 'Bev Requests'].forEach(x => assert.ok(n.indexOf(x) !== -1, x));
-  ['Bev Items', 'Bev Toast', 'Bev Menu Items', 'Bev Parts', 'Bev Changes', 'Bev Matches'].forEach(x => assert.ok(n.indexOf(x) === -1, x));
+  ['Bev Audit', 'Bev Guidelines'].forEach(x => assert.ok(n.indexOf(x) !== -1, x));
+  ['Bev Requests', 'Bev Items', 'Bev Toast', 'Bev Menu Items', 'Bev Parts', 'Bev Changes', 'Bev Matches'].forEach(x => assert.ok(n.indexOf(x) === -1, x));
 });
 
 test('upload: Toast and R365 need the inventory first; the preview writes nothing', () => {
@@ -287,7 +292,7 @@ test('upload: Toast and R365 only set the flags; one sheet holds everything', ()
   const pv = a.previewMenuUpload(S.toastCsv(S.TOAST.map(r => r[0] === '4' ? [r[0], r[1], 24, r[3]] : r)), 'MenuItem_Export_2.csv', 'TST1');
   same([pv.summary.ok, pv.summary.changed, pv.onFile.file], [12, 1, 'MenuItem_Export.csv']);
   const h = a.getMenuAuditHome().properties.filter(p => p.code === 'TST1')[0];
-  same([h.counts, h.parts.toast.summary, h.parts.menu.summary], [{ items: 18, toastOk: 12, linked: 12 }, '12 in Toast, 6 need updating', '12 linked, 6 need linking']);
+  same([h.counts, h.parts.toast.summary, h.parts.menu.summary], [{ items: 18, toastOk: 12, linked: 12, newProducts: 0 }, '12 in Toast, 6 need updating', '12 linked, 6 need linking']);
 });
 
 test('upload: a new inventory keeps the flags; the report says when Toast is older', () => {
@@ -297,6 +302,9 @@ test('upload: a new inventory keeps the flags; the report says when Toast is old
   const rep = a.getMenuAuditReport('TST1');
   same([rep.items.length, flags(rep.items)['TEQ Alpha Reposado'], flags(rep.items)['MEZCAL New One']], [19, 'Yes/OK $20', 'No/Needs update']);
   same(rep.stale, ['toast', 'menu']);
+  same(rep.audit.sections.newProducts.map(x => x.item + ': ' + x.stage), ['MEZCAL New One: not in Toast, no recipe'], 'the new product is called out');
+  same(rep.items.filter(i => i.name === 'MEZCAL New One')[0].added, rep.parts.inventory.at, 'stamped with the upload time');
+  same(a.getMenuAuditHome().properties.filter(p => p.code === 'TST1')[0].counts.newProducts, 1);
 });
 
 test('report through the endpoint matches the engine', () => {
@@ -333,15 +341,6 @@ test('guidelines: saving reports the changes; saving again with nothing new chan
   same(a.saveMenuGuidelines('TST1', G).changes, 2);
   same(a.saveMenuGuidelines('TST1', G).changes, 0);
   same(a.getMenuAuditReport('TST1').parts.guidelines.summary, '2 changes');
-});
-
-test('requests', () => {
-  const a = loaded('rm@example.com');
-  const q = a.saveMenuRequest({ property: 'TST1', item: 'VODKA Missing Toast', vendor: 'Sample Dist.', price: 30 });
-  a.saveMenuRequest(Object.assign({}, q, { status: 'Ordered' }));
-  same(a.getMenuAuditReport('TST1').audit.sections.requests.map(x => x.status + ' ' + x.stage), ['Ordered in R365, not in Toast']);
-  same(a.removeMenuRequest(q.id), { removed: true });
-  assert.throws(() => a.saveMenuRequest({ property: 'TST1', item: '' }), /Name the product/);
 });
 
 test('access: viewers read, reviewers change', () => {

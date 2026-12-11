@@ -51,7 +51,31 @@ const DEFAULT_GLOBAL_ADMINS = ['robert.stevenson@atlasrestaurantgroup.com'];
 const TEXT_COLUMNS = { actuals: [1, 2, 3, 10], detail: [1, 2, 3, 4], budget: [2, 4], tags: [1, 2, 3], uploads: [1],
   invChecks: [1, 2, 3, 4, 5, 6, 7, 18], invFlags: [1, 2, 3, 4, 5, 6, 16, 17, 18],
   laborWeeks: [1, 2, 3, 4, 5, 16, 17, 18, 19], laborJobs: [1, 2, 3], laborItems: [1, 2, 3, 4, 5, 6, 11],
-  bevAudit: [1, 2, 3, 6, 7, 8, 9, 10, 11], bevGuide: [1, 2, 3], bevRequests: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11] };
+  bevAudit: [1, 2, 3, 6, 7, 8, 9, 10, 11, 13], bevGuide: [1, 2, 3] };
+
+/**
+ * The layout of the data workbook this code writes. When the stored layout is
+ * older, the first call moves the data over (migrateData_).
+ */
+const DATA_LAYOUT_KEY = 'PNL_DATA_LAYOUT';
+const DATA_LAYOUT = '2';
+
+/**
+ * Sheets every P&L view reads. Their rows are kept in the script cache
+ * between calls, under a version that every write through this file changes.
+ * Edited the sheets by hand? Run clearDataCache() (otherwise the cache keeps
+ * the old rows for up to 6 hours, unless the number of rows changed).
+ */
+const CACHED_SHEETS = { actuals: true, budget: true, tags: true, detail: true };
+const DATA_VERSION_KEY = 'PNL_DATA_VERSION_';   // + sheet key: one property each, so two writes at once cannot undo each other
+const CACHE_SECONDS = 21600;
+const CACHE_CHUNK = 90000;        // characters per cache value (the limit is 100 KB)
+const CACHE_MAX_CHUNKS = 40;      // larger reads are not cached
+
+/** Within one call: rows already read (by sheet, or sheet + value), the versions, the settings. */
+let ROWS_MEMO_ = {};
+let VERSIONS_MEMO_ = null;
+let CONFIG_MEMO_ = null;
 
 const CONFIG_SHEET_NAME = '_Config';
 const CONFIG_ROWS = [
@@ -115,6 +139,53 @@ function buildDataWorkbook_(ss) {
   ensureConfigSheet_(ss);
   const stray = ss.getSheetByName('Sheet1');
   if (stray && ss.getSheets().length > 1) ss.deleteSheet(stray);
+  migrateData_(ss);
+}
+
+/**
+ * Moves data saved by older versions to the current layout. Safe to run
+ * again; runs on its own the first time the app is used after an update.
+ *   Budget       day-by-day rows → one row per month; GL rows budgeted at
+ *                zero → one row per property and year.
+ *   Actuals      the sales and beverage cost sub-lines, from Detail.
+ *   Detail       sorted by property, then month.
+ *   Labor Items  sorted by week, then property.
+ *   Headers      sheets that gained a column get the new heading.
+ * Old sheets no longer used (Bev Requests, Bev Items…) are left for an admin to delete.
+ */
+function migrateData_(ss) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(60000);
+  try {
+    const props = scriptProps_();
+    if (props.getProperty(DATA_LAYOUT_KEY) === DATA_LAYOUT && ss.getSheetByName(SHEETS.actuals.name)) return;
+    Object.keys(SHEETS).forEach(function (key) {
+      const def = SHEETS[key];
+      const sheet = ss.getSheetByName(def.name);
+      if (!sheet) { ensureDataSheet_(ss, key); return; }
+      const head = sheet.getRange(1, 1, 1, def.headers.length).getValues()[0];
+      if (head.some(function (v, i) { return String(v) !== def.headers[i]; })) {
+        sheet.getRange(1, 1, 1, def.headers.length).setValues([def.headers]).setFontWeight('bold');
+      }
+    });
+    const budget = compactBudgetRows_(readDataRows_(ss, 'budget'));
+    if (budget) writeDataRows_(ss, 'budget', budget);
+    const detail = readDataRows_(ss, 'detail');
+    const subs = missingSubLineRows_(readDataRows_(ss, 'actuals'), detail);
+    if (subs.length) appendDataRows_(ss, 'actuals', subs);
+    if (!isSorted_(detail, byPropertyThenPeriod_)) writeDataRows_(ss, 'detail', detail.sort(byPropertyThenPeriod_));
+    const items = readDataRows_(ss, 'laborItems');
+    if (!isSorted_(items, byWeekThenProperty_)) writeDataRows_(ss, 'laborItems', items.sort(byWeekThenProperty_));
+    props.setProperty(DATA_LAYOUT_KEY, DATA_LAYOUT);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Run from the editor after changing the data sheets by hand: the next read comes from the sheets. */
+function clearDataCache() {
+  Object.keys(CACHED_SHEETS).forEach(dataChanged_);
+  Logger.log('The cached rows will be read again from the sheets.');
 }
 
 /** ---------------------------------------------------------- GLOBAL STORE */
@@ -133,9 +204,12 @@ function loadGlobalAdmins_() {
 }
 
 function dataSpreadsheet_() {
-  const id = scriptProps_().getProperty(DATA_SS_KEY);
+  const props = scriptProps_();
+  const id = props.getProperty(DATA_SS_KEY);
   if (!id) throw new Error('The P&L Tracker has not been set up yet. In the Apps Script editor, run setup() once.');
-  return SpreadsheetApp.openById(id);
+  const ss = SpreadsheetApp.openById(id);
+  if (props.getProperty(DATA_LAYOUT_KEY) !== DATA_LAYOUT) migrateData_(ss);
+  return ss;
 }
 
 /** ------------------------------------------------------------ DATA SHEETS */
@@ -154,12 +228,56 @@ function ensureDataSheet_(ss, key) {
 }
 
 function readDataRows_(ss, key) {
+  if (ROWS_MEMO_[key]) return copyRows_(ROWS_MEMO_[key]);
   const def = SHEETS[key];
   const sheet = ss.getSheetByName(def.name);
-  if (!sheet || sheet.getLastRow() < 2) return [];
-  return sheet.getRange(2, 1, sheet.getLastRow() - 1, def.headers.length).getValues()
-    .filter(function (r) { return r.some(function (v) { return v !== '' && v != null; }); });
+  const last = sheet ? sheet.getLastRow() : 0;
+  let rows = null;
+  const cacheKey = CACHED_SHEETS[key] ? rowsCacheKey_(key, '', last) : null;
+  if (last < 2) rows = [];
+  if (!rows && cacheKey) rows = cacheGetRows_(cacheKey);
+  if (!rows) {
+    rows = sheet.getRange(2, 1, last - 1, def.headers.length).getValues().filter(hasValue_);
+    if (cacheKey) cachePutRows_(cacheKey, rows);
+  }
+  if (CACHED_SHEETS[key]) ROWS_MEMO_[key] = rows;
+  return copyRows_(rows);
 }
+
+/**
+ * The rows whose column `col` (1-based) is `value`. Reads that column, then
+ * only the block of rows from the first match to the last, so a sheet kept
+ * sorted by that column (Detail by property, Labor Items by week) is read
+ * one block at a time.
+ * @param {function=} norm  how to read the column's values (default String)
+ */
+function readDataRowsFor_(ss, key, col, value, norm) {
+  norm = norm || String;
+  value = norm(value);
+  if (ROWS_MEMO_[key]) return copyRows_(ROWS_MEMO_[key].filter(function (r) { return norm(r[col - 1]) === value; }));
+  const memoKey = key + '|' + col + '|' + value;
+  if (ROWS_MEMO_[memoKey]) return copyRows_(ROWS_MEMO_[memoKey]);
+  const def = SHEETS[key];
+  const sheet = ss.getSheetByName(def.name);
+  const last = sheet ? sheet.getLastRow() : 0;
+  let rows = null;
+  const cacheKey = CACHED_SHEETS[key] ? rowsCacheKey_(key, col + ':' + value, last) : null;
+  if (last < 2) rows = [];
+  if (!rows && cacheKey) rows = cacheGetRows_(cacheKey);
+  if (!rows) {
+    const ids = sheet.getRange(2, col, last - 1, 1).getValues();
+    let first = -1, end = -1;
+    ids.forEach(function (r, i) { if (norm(r[0]) === value) { if (first < 0) first = i; end = i; } });
+    rows = first < 0 ? [] : sheet.getRange(2 + first, 1, end - first + 1, def.headers.length).getValues()
+      .filter(function (r) { return hasValue_(r) && norm(r[col - 1]) === value; });
+    if (cacheKey) cachePutRows_(cacheKey, rows);
+  }
+  if (CACHED_SHEETS[key]) ROWS_MEMO_[memoKey] = rows;
+  return copyRows_(rows);
+}
+
+function hasValue_(r) { return r.some(function (v) { return v !== '' && v != null; }); }
+function copyRows_(rows) { return rows.map(function (r) { return r.slice(); }); }
 
 /** Replace every data row of a sheet (header kept). */
 function writeDataRows_(ss, key, rows) {
@@ -167,19 +285,22 @@ function writeDataRows_(ss, key, rows) {
   const sheet = ensureDataSheet_(ss, key);
   const last = sheet.getLastRow();
   if (last > 1) sheet.getRange(2, 1, last - 1, def.headers.length).clearContent();
-  if (!rows.length) return;
-  if (sheet.getMaxRows() < rows.length + 1) sheet.insertRowsAfter(sheet.getMaxRows(), rows.length + 1 - sheet.getMaxRows());
-  (TEXT_COLUMNS[key] || []).forEach(function (c) {
-    sheet.getRange(1, c, sheet.getMaxRows(), 1).setNumberFormat('@');
-  });
-  sheet.getRange(2, 1, rows.length, def.headers.length).setValues(rows.map(function (r) {
-    return r.map(function (v) { return v == null ? '' : v; });
-  }));
+  if (rows.length) {
+    if (sheet.getMaxRows() < rows.length + 1) sheet.insertRowsAfter(sheet.getMaxRows(), rows.length + 1 - sheet.getMaxRows());
+    (TEXT_COLUMNS[key] || []).forEach(function (c) {
+      sheet.getRange(1, c, sheet.getMaxRows(), 1).setNumberFormat('@');
+    });
+    sheet.getRange(2, 1, rows.length, def.headers.length).setValues(rows.map(function (r) {
+      return r.map(function (v) { return v == null ? '' : v; });
+    }));
+  }
+  dataChanged_(key);
 }
 
 function appendDataRow_(ss, key, row) {
   const sheet = ensureDataSheet_(ss, key);
   sheet.appendRow(row);
+  dataChanged_(key);
 }
 
 /** Add rows below the last data row, without rewriting the rest of the sheet. */
@@ -192,6 +313,63 @@ function appendDataRows_(ss, key, rows) {
   sheet.getRange(start, 1, rows.length, def.headers.length).setValues(rows.map(function (r) {
     return r.map(function (v) { return v == null ? '' : v; });
   }));
+  dataChanged_(key);
+}
+
+/** ------------------------------------------------------------ ROW CACHE */
+
+/** A sheet was written: forget this call's reads of it, and give it a new version so cached rows are not used. */
+function dataChanged_(key) {
+  Object.keys(ROWS_MEMO_).forEach(function (k) { if (k === key || k.indexOf(key + '|') === 0) delete ROWS_MEMO_[k]; });
+  if (!CACHED_SHEETS[key]) return;
+  const version = Utilities.getUuid().slice(0, 8);
+  try { scriptProps_().setProperty(DATA_VERSION_KEY + key, version); } catch (e) { /* the row count in the cache key still catches most changes */ }
+  if (VERSIONS_MEMO_) VERSIONS_MEMO_[DATA_VERSION_KEY + key] = version;
+}
+
+/** The cache key for a sheet's rows (or the rows matching one value) at its current version and length. */
+function rowsCacheKey_(key, part, lastRow) {
+  try {
+    if (!VERSIONS_MEMO_) VERSIONS_MEMO_ = scriptProps_().getProperties();
+  } catch (e) { return null; }
+  return 'rows:' + key + ':' + (VERSIONS_MEMO_[DATA_VERSION_KEY + key] || '0') + ':' + lastRow + (part ? ':' + part : '');
+}
+
+/** Rows as gzipped JSON in base64, split over as many cache values as it needs. Dates survive the trip. */
+function cachePutRows_(cacheKey, rows) {
+  try {
+    const json = JSON.stringify(rows, function (k, v) {
+      const raw = this[k];
+      return raw instanceof Date ? { $d: raw.getTime() } : v;
+    });
+    const packed = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(json, 'application/json')).getBytes());
+    const n = Math.ceil(packed.length / CACHE_CHUNK) || 1;
+    if (n > CACHE_MAX_CHUNKS) return;
+    const values = {};
+    values[cacheKey] = String(n);
+    for (let i = 0; i < n; i++) values[cacheKey + ':' + i] = packed.slice(i * CACHE_CHUNK, (i + 1) * CACHE_CHUNK);
+    CacheService.getScriptCache().putAll(values, CACHE_SECONDS);
+  } catch (e) { /* too large or the cache is unavailable: the next call reads the sheet */ }
+}
+
+function cacheGetRows_(cacheKey) {
+  try {
+    const cache = CacheService.getScriptCache();
+    const n = Number(cache.get(cacheKey));
+    if (!n) return null;
+    const keys = [];
+    for (let i = 0; i < n; i++) keys.push(cacheKey + ':' + i);
+    const got = cache.getAll(keys);
+    let packed = '';
+    for (let i = 0; i < n; i++) {
+      if (got[keys[i]] == null) return null;
+      packed += got[keys[i]];
+    }
+    const json = Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(packed), 'application/x-gzip')).getDataAsString();
+    return JSON.parse(json, function (k, v) {
+      return v && typeof v === 'object' && Object.keys(v).length === 1 && typeof v.$d === 'number' ? new Date(v.$d) : v;
+    });
+  } catch (e) { return null; }
 }
 
 /** --------------------------------------------------------------- _CONFIG */
@@ -226,7 +404,13 @@ function serializeConfig_(rowDef, value) {
   return JSON.stringify(value == null ? null : value);
 }
 
+/** The settings. Read once per call; each caller gets its own copy to change. */
 function readConfig_(ss) {
+  if (!CONFIG_MEMO_ || CONFIG_MEMO_.id !== ss.getId()) CONFIG_MEMO_ = { id: ss.getId(), config: readConfigSheet_(ss) };
+  return JSON.parse(JSON.stringify(CONFIG_MEMO_.config));
+}
+
+function readConfigSheet_(ss) {
   const sheet = ensureConfigSheet_(ss);
   const vals = sheet.getRange(2, 1, Math.max(sheet.getLastRow() - 1, 1), 2).getValues();
   const byLabel = {};
@@ -255,6 +439,7 @@ function readConfig_(ss) {
 }
 
 function writeConfig_(ss, config) {
+  CONFIG_MEMO_ = null;
   const sheet = ensureConfigSheet_(ss);
   sheet.getRange(2, 1, CONFIG_ROWS.length, 2).setValues(CONFIG_ROWS.map(function (r) {
     return [r.label, serializeConfig_(r, config[r.key])];
@@ -306,15 +491,20 @@ function requireAdmin_(ss) {
 }
 
 /** ---------------------------------------------------------- STORE LOADING */
+/**
+ * Actuals, budgets and tags for every property. Detail (the sub-accounts) is
+ * read only for the one property named in options.detail: only the period
+ * report and the budget review use it.
+ */
 function loadStore_(ss, options) {
   options = options || {};
   const config = readConfig_(ss);
   return rowsToStore_({
     actuals: readDataRows_(ss, 'actuals'),
-    detail: options.skipDetail ? [] : readDataRows_(ss, 'detail'),
+    detail: options.detail ? readDataRowsFor_(ss, 'detail', 2, options.detail) : [],
     budget: readDataRows_(ss, 'budget'),
     tags: readDataRows_(ss, 'tags')
-  }, JSON.parse(JSON.stringify(config.properties || [])), config.rules);
+  }, config.properties || [], config.rules);
 }
 
 /** google.script.run cannot carry Dates, NaN or Infinity; send plain JSON. */
@@ -341,7 +531,7 @@ function getBootstrap() {
       properties: inventoryProperties_(ss, config), months: {}, latestPeriod: null, budgets: [], rules: config.rules,
       spreadsheetUrl: null, today: today_() });
   }
-  const store = loadStore_(ss, { skipDetail: true });
+  const store = loadStore_(ss);
 
   const months = {};
   let latest = null;
@@ -376,7 +566,7 @@ function today_() {
 function getBudgetReview(property, year) {
   const ss = dataSpreadsheet_();
   requireViewer_(ss);
-  return safe_(buildBudgetReview_(loadStore_(ss), String(property), Number(year), today_()));
+  return safe_(buildBudgetReview_(loadStore_(ss, { detail: String(property) }), String(property), Number(year), today_()));
 }
 
 /** All properties for one month, or the quarter / year to date that month falls in. */
@@ -390,14 +580,14 @@ function getPortfolio(period, grouping) {
 function getPeriodReport(property, period, grouping) {
   const ss = dataSpreadsheet_();
   requireViewer_(ss);
-  return safe_(buildGroupedReport_(loadStore_(ss), String(property), String(period), String(grouping || 'month')));
+  return safe_(buildGroupedReport_(loadStore_(ss, { detail: String(property) }), String(property), String(period), String(grouping || 'month')));
 }
 
 /** Monthly series for a property (or 'ALL') and several lines or ratios. */
 function getTrends(property, keys, endPeriod, months) {
   const ss = dataSpreadsheet_();
   requireViewer_(ss);
-  const store = loadStore_(ss, { skipDetail: true });
+  const store = loadStore_(ss);
   const list = Array.isArray(keys) ? keys : [keys];
   return safe_(list.map(function (k) { return buildTrend_(store, String(property), String(k), String(endPeriod), Number(months) || 24); }));
 }
@@ -442,7 +632,7 @@ function removeMonth(property, period) {
   lock.waitLock(30000);
   try {
     writeDataRows_(ss, 'actuals', withoutMonths_(readDataRows_(ss, 'actuals'), months));
-    writeDataRows_(ss, 'detail', withoutMonths_(readDataRows_(ss, 'detail'), months));
+    writeDataRows_(ss, 'detail', withoutMonths_(readDataRows_(ss, 'detail'), months));   // stays sorted
     return { removed: true };
   } finally {
     lock.releaseLock();
@@ -470,7 +660,7 @@ function getSettings() {
   const ss = dataSpreadsheet_();
   requireAdmin_(ss);
   const config = readConfig_(ss);
-  const store = loadStore_(ss, { skipDetail: true });
+  const store = loadStore_(ss);
   config.properties = store.properties; // includes properties seen only in data
   return safe_(config);
 }

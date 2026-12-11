@@ -35,7 +35,8 @@ loaded · 5 Storage · 6 Trends · 7 Data gaps · 8 Recommendations ·
   were whole months. The portfolio line changes when a property joins.
   Labor, inventory and the menu audit have no monthly series at all.
 - **Unused features:**
-  - Tags (notes and timing tags) and Bev Requests have no rows.
+  - Tags (notes and timing tags) and Bev Requests have no rows. (Bev
+    Requests has since been removed: see section 8.)
   - No viewers or inventory reviewers are set up; all 92 uploads came from
     one account.
   - The first menu audit's six Bev sheets (68,000 cells) are no longer read
@@ -250,6 +251,39 @@ Items 1–4 together take the cells read per P&L view from about 395,000 to
 about 120,000 (the period report adds about 13,000 for its property's
 Detail), and close to zero on a cached repeat view. They also stop the cost
 of each view growing with every month of history.
+
+### Done so far
+
+Items 1–4 and 6 are in the code, and Bev Requests is removed (part of
+item 8). The first call after the update moves the data over
+(`migrateData_`, in Code.gs). Some details changed from the table above:
+
+| # | As built | Why it differs |
+|---|---|---|
+| 1 | The daily budget stays in Budget, as one `days` row per property-month (JSON in the Name column), not a sheet of its own. GL rows budgeted at zero all year are folded into one `glzero` row per property-year, not dropped. | One row per month is small enough to read with the rest, and Budget's save and delete code stays as it was. The budget review needs to know a GL row exists at zero: it tells "budgeted at zero" from "no budget line", and decides which categories the budget breaks down. |
+| 2 | As planned. Months saved before get their sub-lines from Detail during the move. | |
+| 3 | `_Config` is read once per call. The inventory report, settings, bootstrap, trends, portfolio and upload previews read no Detail. | Settings and the inventory report still read all of Actuals. With the cache this costs little, so per-property reads of Actuals were left out. |
+| 4 | The sheet rows are cached rather than the parsed store: Actuals, Budget and Tags whole, and Detail per property. Each tab has its own version in Script Properties, and the row count is part of the cache key. `clearDataCache()` resets it after an edit by hand. | Caching rows per tab means one write clears only that tab. A separate version per tab means two writes at the same moment cannot undo each other. |
+| 6 | Labor Items are read by week: the week report reads that week's block, then picks the property. Replacing a week re-sorts the tab by week, then property. No retention window yet. | New weeks are added at the end, so a week is already one block. Sorting by property would mean rewriting the tab on every upload. |
+
+Measured on the export (run locally; no figures leave the machine):
+
+| | Before | After |
+|---|---:|---|
+| Budget rows | 9,301 | 2,447 |
+| Budget cells | 158,117 | 41,599 |
+| Actuals rows | 8,235 | 10,280 (2,045 sub-line rows added) |
+| Cells read by a P&L view, first read | 395,191 | 154,679, plus at most 2,277 Detail rows for one property's period report |
+| Cells read by a repeat view | 395,191 | none from the data tabs (cached); `_Config` only |
+
+Every view was compared with the old reads on the real data: the
+portfolio for the last six months (month, quarter and year), 64 period
+reports, trends, and every budget review. All came out the same.
+
+The menu audit now stamps each item with the time an inventory upload
+first added it (the Added column of Bev Audit). The report has a **New
+products** section, for information, that lists the latest upload's new
+items and how far each has got. This replaces the request sheet.
 
 ## 9. Menu audit on the real data
 
