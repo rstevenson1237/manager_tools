@@ -130,6 +130,10 @@
     .subtab:hover:not(:disabled){background:#F1F2EF;}
     .subtab.active,.subtab.active:hover:not(:disabled){background:var(--brand-soft);color:var(--brand-dark);}
     .print-only{display:none;}
+    /* menu audit */
+    table.ma-table td,table.ma-table th{text-align:left;white-space:normal;vertical-align:top;}
+    table.ma-table td .pre,.pre{white-space:pre-line;}
+    tr.ma-off td{opacity:.45;} tr.ma-sel td{background:var(--brand-soft);}
     /* labor */
     .lab-hover .cross{opacity:0;} .lab-hover:hover .cross{opacity:.35;}
     .lab-props{display:flex;flex-wrap:wrap;gap:6px;}
@@ -166,7 +170,7 @@
     </nav>
 
     <main>
-      <div v-if="!periods.length && view !== 'upload' && view !== 'inventory' && view !== 'labor'" class="card empty">
+      <div v-if="!periods.length && view !== 'upload' && view !== 'inventory' && view !== 'labor' && view !== 'menu'" class="card empty">
         Nothing uploaded yet.
         <template v-if="boot.isAdmin"><br><br><button @click="go('upload')">Upload a P&amp;L</button></template>
       </div>
@@ -175,6 +179,7 @@
 <?!= include('BudgetView'); ?>
 <?!= include('InventoryView'); ?>
 <?!= include('LaborView'); ?>
+<?!= include('MenuAuditView'); ?>
 <?!= include('UploadView'); ?>
     </main>
 
@@ -186,6 +191,7 @@
 <?!= include('QuestionsScript'); ?>
 <?!= include('InventoryScript'); ?>
 <?!= include('LaborScript'); ?>
+<?!= include('MenuAuditScript'); ?>
 <?!= include('PnlScript'); ?>
 <?!= include('BudgetScript'); ?>
 <?!= include('UploadScript'); ?>
@@ -197,6 +203,7 @@
     { key: 'budget', label: 'Budget review' },
     { key: 'inventory', label: 'Inventory' },
     { key: 'labor', label: 'Labor' },
+    { key: 'menu', label: 'Menu audit' },
     { key: 'upload', label: 'Upload & settings', admin: true }
   ];
   const HIGHER_BETTER = { NET_SALES: 1, OPERATING_INCOME: 1, OI_PCT: 1 };
@@ -219,7 +226,7 @@
   const addMonths = (p, n) => { const y = +p.slice(0, 4), m = +p.slice(5, 7) - 1 + n; const yy = y + Math.floor(m / 12), mm = ((m % 12) + 12) % 12 + 1; return yy + '-' + String(mm).padStart(2, '0'); };
 
   Vue.createApp({
-    mixins: [QuestionsMixin, PnlMixin, BudgetMixin, UploadMixin, InventoryMixin, LaborMixin],
+    mixins: [QuestionsMixin, PnlMixin, BudgetMixin, UploadMixin, InventoryMixin, LaborMixin, MenuAuditMixin],
     data() {
       return {
         VIEWS, GROUPINGS, LINE_COL_MIN, LINE_COL_MAX,
@@ -234,7 +241,7 @@
       lineColStyle() { const w = this.lineColWidth + 'px'; return { width: w, minWidth: w, maxWidth: w }; },
       rules() { return this.boot.rules || { minDollar: 2500, minPct: 0.1, settleDays: 15 }; },
       visibleViews() {
-        if (this.boot.inventoryOnly) return VIEWS.filter(v => v.key === 'inventory');
+        if (this.boot.inventoryOnly) return VIEWS.filter(v => v.key === 'inventory' || v.key === 'menu');
         return VIEWS.filter(v => !v.admin || this.boot.isAdmin);
       },
       activeProperties() { return (this.boot.properties || []).filter(p => p.active !== false); },
@@ -341,6 +348,7 @@
         if (view === 'budget') this.loadReview();
         if (view === 'inventory') this.invEnter();
         if (view === 'labor') this.labEnter();
+        if (view === 'menu') this.maEnter();
       },
       printPage() { window.print(); }
     }

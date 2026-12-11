@@ -7,7 +7,8 @@ report against budget and last year, flags what moved and why, and shows the
 whole portfolio side by side. **Operating income is the headline number.**
 The **Inventory** tab is the regional check of each property's month-end
 inventory count (section 6). The **Labor** tab is the weekly sales and labor
-review (section 7).
+review (section 7). The **Menu audit** tab checks each property's beverage
+items and prices across R365 and Toast (section 9).
 
 It is built the same way as `inventory_audit` and `payroll_audit`: a
 standalone Apps Script project, Vue 3 from a CDN, no build step, and
@@ -54,6 +55,12 @@ embeddable in Google Sites.
    `PnlView`, `PnlScript`, `BudgetView`, `BudgetScript`, `UploadView`,
    `UploadScript` and `SettingsView`, and replace `Index`. Nothing to run:
    the page looks and works as before.
+9. Adding the menu audit: add `MenuAudit.gs`, `MenuAuditApi.gs` and the
+   HTML files `MenuAuditView` and `MenuAuditScript`, replace `Code.gs`,
+   `Store.gs` and `Index`, then run **`setup()`** once more. It adds the
+   *Bev Items*, *Bev Toast*, *Bev Menu Items*, *Bev Guidelines*,
+   *Bev Parts*, *Bev Changes*, *Bev Requests* and *Bev Matches* tabs and
+   changes nothing else.
 
 Properties register themselves the first time an upload contains them
 (code and name come from R365, e.g. `ARG1M - Bygone`). Rename or hide them
@@ -105,6 +112,8 @@ app rewrites them.
 | `Uploads` | Who uploaded what and when. |
 | `Inventory Checks`, `Inventory Flags` | The inventory check: one row per count, plus the items the rules picked (section 6). |
 | `Labor Weeks`, `Labor Jobs`, `Labor Items` | The labor review: per property and week, the totals, one row per job code, and the people the week report names (section 7). |
+| `Bev Items`, `Bev Toast`, `Bev Menu Items`, `Bev Guidelines` | The menu audit's data set: the latest version of each part, per property (section 9). |
+| `Bev Parts`, `Bev Changes`, `Bev Requests`, `Bev Matches` | The menu audit's upload log, change call-outs, new product requests and confirmed name matches. |
 | `_Config` (hidden) | Viewers, properties, flag rule, inventory reviewers, labor locations and job code groups. |
 
 ### Budget mapping
@@ -329,8 +338,8 @@ One report per property and month covers every count for that month:
 | Inventory reviewers (Settings) | Upload counts |
 
 An inventory reviewer who is also a viewer sees everything. One who is not a
-viewer sees only the Inventory tab, and the report's P&L comparison is left
-out for them.
+viewer sees only the Inventory and Menu audit tabs, and the inventory
+report's P&L comparison is left out for them.
 
 ## 7. Weekly sales and labor review
 
@@ -486,7 +495,80 @@ missing lines are marked with the words *flagged* and *missing*.
 The choices are kept only in the open page, per report, until it is
 reloaded. Nothing is saved, so the data workbook does not grow.
 
-## 9. Code layout
+## 9. Beverage menu audit
+
+The **Menu audit** tab checks that each property's beverage items and
+prices agree across R365 (what is stocked and what it costs) and Toast
+(what is sold and at what price). It is run at regional level: the region
+keeps each property's data, runs the report and sends each operator the
+list of changes to make. The full design, with the pricing rule and every
+check, is in [`MENU_AUDIT_PLAN.md`](MENU_AUDIT_PLAN.md).
+
+### The data set
+
+Each property has one data set of four parts. Any part can be uploaded at
+any time, alone or with the others, in **Menu audit → Data**:
+
+| Part | Upload |
+|---|---|
+| Inventory items | R365 *Variance Details* (.csv) |
+| Toast items | Toast *Menu Item Export* (.csv). Toast keeps every item ever made, so archived items and modifiers are dropped as the file is read. |
+| R365 menu items | R365 *Menu Items* (.csv), all locations or one; other locations' rows are dropped |
+| Guidelines | Imported from the property's *Liquor Cost Guidelines* workbook (.xlsx or its Google Sheet), then edited in **Guidelines** |
+
+Each file is recognised by its columns. Before saving, the preview lists
+what changed since the version on file: new and removed products, cost
+changes of 10% or more (with the guideline price before and after), new,
+renamed, re-priced and archived Toast items, and new or re-mapped recipes.
+**Save** replaces that part and records the changes in **Changes**; the
+report shows the latest ones under *Since the last update*.
+
+### Report
+
+Uses the latest version of each part and warns when one is missing or much
+older than the others. Each check is a section with who fixes it, grouped by
+category:
+
+1. Conflicting Toast entries for the same pour
+2. Prices off the guideline (by $1 or more; liquor, wine and beer)
+3. In inventory, not in Toast
+4. In inventory, no recipe
+5. Live in Toast, no recipe
+6. Mapped to the wrong recipe
+7. Used, but nothing sold deducted it
+8. Cost or unit problems in R365
+9. Property lists out of date (86 list, do not use, set prices)
+10. Naming and price clean-up in Toast
+11. New product requests and how far each has got
+12. Close names to confirm
+
+Rows in sections 2, 3, 5 and 6 have a tick box: untick a row to leave it out
+of the files. The files are:
+
+- **Toast changes**: the operator's list, grouped by category (price
+  changes, items to archive, names to fix, items to add). Toast prices are
+  changed by hand, so this is what goes to the operator.
+- **Toast new items**: Toast's batch import format, one file per pour size,
+  for items not in Toast yet. It does not change existing prices.
+- **R365 menu items**: the menu item import (Name, Recipe, Category 1–3),
+  sent to the procurement office for the central database.
+
+Every section can be copied as text, and the page printed or saved as a PDF.
+
+### Guidelines
+
+Pour size, cost %, rail, high value and allocated rules, and wine and beer
+percentages, plus the property lists (set prices, allocated, ignore, 86, do
+not use, 1 oz / 3 oz offered, unit sizes). The wine and beer percentages
+start as placeholders (bottle 30%, glass 25%, beer 25%, draft 22%): set each
+property's own.
+
+### Access
+
+Admins and inventory reviewers upload, edit the guidelines and requests,
+and confirm name matches. Viewers read everything.
+
+## 10. Code layout
 
 | File | Role | Uses Apps Script services? |
 |---|---|---|
@@ -508,6 +590,9 @@ reloaded. Nothing is saved, so the data workbook does not grow.
 | `UploadView.html`, `UploadScript.html`, `SettingsView.html` | Upload & settings, and the Settings dialog | — |
 | `InventoryView.html`, `InventoryScript.html` | The Inventory tab | — |
 | `LaborView.html`, `LaborScript.html` | The Labor tab | — |
+| `MenuAudit.gs` | Menu audit: reads each part, compares uploads, matches names, prices, runs the checks, builds the files | No |
+| `MenuAuditApi.gs` | Menu audit endpoints: uploads, guidelines, requests, matches, report, change log | Yes |
+| `MenuAuditView.html`, `MenuAuditScript.html` | The Menu audit tab | — |
 | `QuestionsScript.html` | Questions for the property: tick boxes, overview and copied text, shared by four pages | — |
 
 ### Tests
@@ -528,7 +613,9 @@ an in-memory stand-in for SpreadsheetApp, LockService and the other
 services. The made-up count exports are in `inventory_audit/tests/sample.js`.
 
 The labor tests (`tests/labor_tests.js`, also run by the same command) use
-made-up exports in R365's layout from `tests/labor_sample.js`.
+made-up exports in R365's layout from `tests/labor_sample.js`. The menu
+audit tests (`tests/menu_audit_tests.js`) use the made-up inventory, Toast
+and menu item files in `tests/menu_audit_sample.js`.
 
 To click through the app without deploying, build a preview page. It runs
 every `.gs` file in the browser against the same stand-in:

@@ -1,0 +1,368 @@
+<script>
+  /* Beverage menu audit (included by Index.html before the main script).
+   * The main app mixes this in: it shares boot, toast() and the formatting.
+   * Each property has one data set (inventory, Toast, R365 menu items,
+   * guidelines); any part can be uploaded at any time. The report lists what
+   * to fix, grouped by category, and builds the import files and the
+   * operator's change list. */
+  const MA_SECTIONS = [
+    { key: 'conflict', title: 'Conflicting Toast entries for the same pour', owner: 'Operator · archive in Toast',
+      why: 'Two or more live Toast items sell the same product at the same size, so the guest can be charged either price. Keep the newest item, archive the others.' },
+    { key: 'price', title: 'Prices off the guideline', owner: 'Operator · change the price in Toast', tick: true,
+      why: 'Liquor per oz: set price; allocated at the allocated %; over the high-value cost at the high-value % rounded up; otherwise the cost % rounded up to the dollar, never under the rail. Pour price = price per oz × oz. Wine and beer at their own %.' },
+    { key: 'notInToast', title: 'In inventory, not in Toast', owner: 'Operator · add to Toast; procurement · R365 menu item', tick: true,
+      why: 'No live Toast item sells it. Bottles on hand cannot be sold; with none on hand it is probably discontinued. Liquor on hand goes into the Toast batch file and the R365 menu item file.' },
+    { key: 'noRecipe', title: 'In inventory, no recipe', owner: 'Procurement · build the recipe',
+      why: 'No R365 recipe uses this item, so nothing sold deducts it: every pour shows up as variance.' },
+    { key: 'toastNoRecipe', title: 'Live in Toast, no recipe', owner: 'Procurement · map the menu item', tick: true,
+      why: 'The sale deducts nothing from inventory. "Never sold" means R365 has never seen the item: usually a dead button to archive.' },
+    { key: 'recipeLink', title: 'Mapped to the wrong recipe', owner: 'Procurement · re-map', tick: true,
+      why: 'The Toast item sells one product or size; its recipe deducts another. Both bottles show variance.' },
+    { key: 'noDepletion', title: 'Used, but nothing sold deducted it', owner: 'Operator + procurement · check',
+      why: 'The count went down, theoretical usage is zero, yet Toast sells the item. Usually a recipe problem above; sometimes a transfer or a miscount.' },
+    { key: 'costUnit', title: 'Cost or unit problems in R365', owner: 'Procurement · fix the item',
+      why: 'The price check cannot be trusted until the cost and unit are right.' },
+    { key: 'lists', title: 'Property lists out of date', owner: 'Regional · update the lists',
+      why: 'The 86 list, do not use list and set prices disagree with R365 or Toast.' },
+    { key: 'naming', title: 'Naming and price clean-up in Toast', owner: 'Operator · rename or archive',
+      why: 'Older names without the category prefix, SINGLE / DOUBLE, sizes not sold, and items with no base price.' },
+    { key: 'requests', title: 'New product requests', owner: 'Regional · follow up',
+      why: 'Open requests and how far each has got: in R365, in Toast, with a recipe.' },
+    { key: 'suggest', title: 'Close names to confirm', owner: 'Regional · confirm',
+      why: 'Names that differ only by a vintage, a bottle size or word order. Confirm one and it is linked from then on.' }
+  ];
+  const MA_HEADS = {
+    conflict: ['Inventory item', 'Pour', 'Toast items (lowest price first)', ''],
+    price: ['Toast item', 'Inventory item', 'Pour', 'Cost', 'Toast', 'Guideline', 'Gap', 'Pour cost'],
+    notInToast: ['Inventory item', 'On hand', 'Value', 'Recipes', 'Status'],
+    noRecipe: ['Inventory item', 'On hand', 'Value', 'Sold in Toast as'],
+    toastNoRecipe: ['Toast item', 'Price', 'Inventory item', 'Sold before'],
+    recipeLink: ['Toast item', 'Mapped recipe', 'Problem', 'Should be'],
+    noDepletion: ['Inventory item', 'Used', 'Cost used', 'Toast items'],
+    costUnit: ['Inventory item', 'Problem'],
+    lists: ['Inventory item', 'Problem'],
+    naming: ['Toast item', 'Problem'],
+    requests: ['Requested', 'R365 item', 'Status', 'Where it is'],
+    suggest: ['Name', 'Looks like', 'From', '']
+  };
+  const maDollar = v => v == null || v === '' || isNaN(v) ? '—' : '$' + (Math.abs(v) >= 100 ? Math.round(v).toLocaleString('en-US') : (Math.round(v * 100) / 100).toString());
+  const maSigned = v => (v > 0 ? '+' : v < 0 ? '−' : '') + maDollar(Math.abs(v));
+  const maDay = s => s ? String(s).slice(0, 10) : '';
+  const maDownload = (name, text, type) => {
+    const blob = new Blob([text], { type: type || 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  };
+  const maCsvCell = v => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const maCsv = rows => rows.map(r => r.map(maCsvCell).join(',')).join('\r\n') + '\r\n';
+  /** Read a file as text: UTF-8, or Windows-1252 when it is not valid UTF-8 (the Toast export). */
+  const maReadText = file => new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = e => {
+      const buf = e.target.result;
+      try { resolve(new TextDecoder('utf-8', { fatal: true }).decode(buf)); }
+      catch (err) { resolve(new TextDecoder('windows-1252').decode(buf)); }
+    };
+    r.onerror = () => reject(new Error('Could not read ' + file.name));
+    r.readAsArrayBuffer(file);
+  });
+  const maReadBase64 = file => new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = e => resolve(String(e.target.result).replace(/^data:[^,]*,/, ''));
+    r.onerror = () => reject(new Error('Could not read ' + file.name));
+    r.readAsDataURL(file);
+  });
+  const MA_PCT_SETTINGS = ['cogs', 'hvPct', 'allocPct', 'wineBtlPct', 'wineGlPct', 'beerPct', 'draftPct', 'costChangePct', 'setPriceMaxPct'];
+  const MA_SETTING_LABELS = { pour: 'Standard pour (oz)', cogs: 'Cost percentage', rail: 'Rail / lowest standard pour ($)', hvCost: 'High value above (cost $ per oz)',
+    hvPct: 'High value cost %', hvRound: 'High value rounds up to ($ per oz)', allocPct: 'Allocated cost %', wineBtlPct: 'Wine bottle cost %',
+    wineGlPct: 'Wine glass cost %', wineGlOz: 'Wine glass (oz)', beerPct: 'Beer bottle / can cost %', draftPct: 'Draft cost %', draftOz: 'Draft pour (oz)',
+    tolerance: 'Flag prices this far off ($)', costChangePct: 'Call out cost changes of', setPriceMaxPct: 'Call out set prices above (pour cost)', r365Prefix: 'R365 menu item prefix' };
+
+  const MenuAuditMixin = {
+    data() {
+      return {
+        ma: {
+          sub: 'report', property: null, home: null, homeLoading: false, error: '',
+          rep: null, repLoading: false, untick: {}, open: {},
+          up: { files: [], saving: false, seq: 0 },
+          gw: { sheetId: '', file: null, preview: null, loading: false, saving: false },
+          gl: null, glText: {}, glSaving: false,
+          req: { form: { item: '', format: '', price: '', vendor: '', r365Name: '', notes: '' }, saving: false },
+          changes: null, changesPart: ''
+        }
+      };
+    },
+    computed: {
+      maCanEdit() { return !!(this.ma.home && this.ma.home.canEdit); },
+      maSubViews() {
+        const v = [{ key: 'report', label: 'Report' }, { key: 'data', label: 'Data' }, { key: 'guidelines', label: 'Guidelines' },
+          { key: 'requests', label: 'Requests' }, { key: 'changes', label: 'Changes' }];
+        return v;
+      },
+      maProperties() { return this.ma.home ? this.ma.home.properties.filter(p => p.active !== false) : []; },
+      maAudit() { return this.ma.rep && this.ma.rep.audit; },
+      maSections() {
+        const a = this.maAudit; if (!a) return [];
+        return MA_SECTIONS.map(s => Object.assign({}, s, { rows: a.sections[s.key] || [], groups: this.maGroups(a.sections[s.key] || []) }));
+      },
+      maChangeGroups() {
+        const c = (this.ma.rep && this.ma.rep.changes) || [];
+        const by = {};
+        c.forEach(x => { (by[x.part] = by[x.part] || []).push(x); });
+        return Object.keys(by).map(p => ({ part: p, label: (this.ma.rep.partLabels || {})[p] || p, rows: by[p] }));
+      },
+      maToastBatch() {
+        const out = {};
+        (this.maAudit ? this.maAudit.sections.notInToast : []).filter(r => this.maTicked(r)).forEach(r => r.toastRows.forEach(t => { (out[t.size] = out[t.size] || []).push(t); }));
+        return out;
+      },
+      maMiRows() {
+        const a = this.maAudit; if (!a) return [];
+        const rows = [];
+        ['notInToast', 'toastNoRecipe', 'recipeLink'].forEach(k => a.sections[k].filter(r => this.maTicked(r)).forEach(r => (r.miRows || []).forEach(m => rows.push(m))));
+        const seen = {};
+        return rows.filter(r => { if (seen[r.name]) return false; seen[r.name] = true; return true; });
+      },
+      maGlLists() { return this.ma.gl ? this.ma.gl.lists : []; },
+      MA_HEADS() { return MA_HEADS; },
+      MA_SETTING_LABELS() { return MA_SETTING_LABELS; },
+      MA_PCT_SETTINGS() { return MA_PCT_SETTINGS; }
+    },
+    methods: {
+      /* ---------- navigation ---------- */
+      async maEnter() {
+        if (!this.ma.home) await this.maLoadHome();
+        if (!this.ma.property && this.maProperties.length) this.ma.property = (this.maProperties.filter(p => Object.values(p.parts).some(Boolean))[0] || this.maProperties[0]).code;
+        this.maGo(this.ma.sub);
+      },
+      async maLoadHome() {
+        this.ma.homeLoading = true; this.ma.error = '';
+        try { this.ma.home = await gas('getMenuAuditHome'); } catch (err) { this.ma.error = err.message; }
+        this.ma.homeLoading = false;
+      },
+      maGo(sub) {
+        this.ma.sub = sub;
+        if (!this.ma.property) return;
+        if (sub === 'report') this.maLoadReport();
+        if (sub === 'guidelines') this.maLoadGuidelines();
+        if (sub === 'requests') this.maLoadReport();
+        if (sub === 'changes') this.maLoadChanges();
+      },
+      maPropertyChanged() { this.ma.rep = null; this.ma.gl = null; this.ma.changes = null; this.ma.untick = {}; this.ma.gw.preview = null; this.maGo(this.ma.sub); },
+      maPropName(code) { const p = this.maProperties.filter(x => x.code === code)[0]; return p ? p.name : code; },
+
+      /* ---------- report ---------- */
+      async maLoadReport() {
+        this.ma.repLoading = true; this.ma.error = '';
+        try { this.ma.rep = await gas('getMenuAuditReport', this.ma.property); this.ma.untick = {}; }
+        catch (err) { this.ma.rep = null; this.ma.error = err.message; }
+        this.ma.repLoading = false;
+      },
+      maGroups(rows) {
+        const order = ['Tequila', 'Mezcal', 'Sotol', 'Rum', 'Bourbon', 'Rye', 'Whiskey', 'Scotch', 'Gin', 'Vodka', 'Cordial', 'Amaro', 'Aperitif', 'Brandy',
+          'Cognac', 'Sherry', 'NA Bev', 'Absinthe', 'Liquor', 'Wine', 'Beer', 'Not in inventory'];
+        const by = {};
+        rows.forEach(r => { (by[r.group] = by[r.group] || []).push(r); });
+        return Object.keys(by).sort((a, b) => { const ia = order.indexOf(a), ib = order.indexOf(b); return (ia === -1 ? 50 : ia) - (ib === -1 ? 50 : ib) || a.localeCompare(b); })
+          .map(k => ({ group: k, rows: by[k] }));
+      },
+      maTicked(r) { return !this.ma.untick[r.id]; },
+      maToggle(r) { this.ma.untick = Object.assign({}, this.ma.untick, { [r.id]: !this.ma.untick[r.id] }); },
+      maGroupOpen(key, group, i) { const k = key + '|' + group; return this.ma.open[k] == null ? i < 2 : this.ma.open[k]; },
+      maSetOpen(key, group, e) { this.ma.open = Object.assign({}, this.ma.open, { [key + '|' + group]: e.target.open }); },
+      /** The cells of one row: [{ t, cls }]. */
+      maCells(key, r) {
+        const c = (t, cls) => ({ t: t == null ? '' : String(t), cls: cls || '' });
+        const q = v => this.qty(v);
+        switch (key) {
+          case 'conflict': return [c(r.item), c(r.pour), c(r.entries.map(e => e.name + ' — $' + e.price + (e.created ? ' (' + e.created + ')' : '') + (e.keep ? '  ✓ keep' : '')).join('\n'), 'pre'),
+            c(r.differ ? 'prices differ' : 'same price', r.differ ? 'badge preliminary' : 'badge spike')];
+          case 'price': return [c(r.toast), c(r.item, 'muted'), c(r.pour), c(r.unitCost == null ? '—' : '$' + r.unitCost.toFixed(2) + '/' + r.costLabel), c('$' + r.price),
+            c('$' + r.target + ' · ' + r.basis), c(maSigned(r.diff), r.diff < 0 ? 'bad' : 'good'), c(r.pourCost == null ? '—' : Math.round(r.pourCost * 100) + '%')];
+          case 'notInToast': return [c(r.item), c(q(r.qty)), c(maDollar(r.value)), c(r.recipes || 'none'), c(r.onHand ? 'on hand' : 'none on hand', r.onHand ? 'badge preliminary' : 'badge spike')];
+          case 'noRecipe': return [c(r.item), c(q(r.qty)), c(maDollar(r.value)), c(r.toast.length ? r.toast.join('\n') : 'not in Toast either', r.toast.length ? 'pre' : 'muted')];
+          case 'toastNoRecipe': return [c(r.toast), c('$' + r.price), c(r.item || '—', r.item ? '' : 'muted'), c(r.sold ? 'yes' : 'never sold', r.sold ? '' : 'badge spike')];
+          case 'recipeLink': return [c(r.toast), c(r.recipe, 'muted'),
+            c(r.problem === 'wrong product' ? 'Deducts ' + r.recipeItem + '; the name is ' + r.nameItem : 'Toast pour is ' + r.toastOz + ' oz; the recipe deducts ' + r.recipeOz + ' oz'),
+            c(r.miRows && r.miRows[0] ? r.miRows[0].recipe : '—')];
+          case 'noDepletion': return [c(r.item), c(q(r.used)), c(maDollar(r.cost)), c(r.toast.slice(0, 4).join('\n') + (r.toast.length > 4 ? '\n…' : ''), 'pre')];
+          case 'costUnit': case 'lists': return [c(r.item), c(r.issue)];
+          case 'naming': return [c(r.toast), c(r.issue)];
+          case 'requests': return [c(r.item), c(r.item365 || '—', r.item365 ? '' : 'muted'), c(r.status), c(r.stage, r.done ? 'good' : '')];
+          case 'suggest': return [c(r.name), c(r.item), c(r.kind === 'toast' ? 'Toast' : 'R365 recipe', 'muted'), c('')];
+        }
+        return [];
+      },
+      maSectionText(s) {
+        let t = this.maPropName(this.ma.property) + ': ' + s.title + ' (' + s.rows.length + ')\n' + s.owner + '\n';
+        s.groups.forEach(g => {
+          t += '\n' + g.group + ' (' + g.rows.length + ')\n';
+          g.rows.forEach(r => { if (s.tick && !this.maTicked(r)) return; t += '  - ' + this.maCells(s.key, r).map(x => x.t.replace(/\n/g, ' / ')).filter(Boolean).join(' | ') + '\n'; });
+        });
+        return t;
+      },
+      async maCopy(text) {
+        try { await navigator.clipboard.writeText(text); this.toast('Copied.', 'success'); }
+        catch (e) { maDownload('menu-audit.txt', text, 'text/plain;charset=utf-8'); }
+      },
+      /** What the operator does in Toast, grouped by category. */
+      maOperatorText() {
+        const a = this.maAudit; if (!a) return '';
+        const by = {};
+        const add = (group, line) => { (by[group] = by[group] || []).push(line); };
+        a.sections.price.filter(r => this.maTicked(r)).forEach(r => add(r.group, 'Change price: ' + r.toast + '  $' + r.price + ' → $' + r.target));
+        a.sections.conflict.forEach(r => r.entries.filter(e => !e.keep).forEach(e => add(r.group, 'Archive: ' + e.name + ' ($' + e.price + '), duplicate of ' + r.entries.filter(x => x.keep)[0].name)));
+        a.sections.lists.filter(r => r.action === 'archive').forEach(r => r.toast.forEach(n => add(r.group, 'Archive: ' + n + ' (' + r.issue.toLowerCase() + ')')));
+        a.sections.naming.forEach(r => add(r.group, (/base price/.test(r.issue) ? 'Set a price: ' : 'Rename or archive: ') + r.toast + ' (' + r.issue + ')'));
+        a.sections.notInToast.filter(r => this.maTicked(r) && r.toastRows.length).forEach(r => r.toastRows.forEach(t => add(r.group, 'Add: ' + t.name + ' at $' + t.price + ' (in the Toast batch file)')));
+        const groups = this.maGroups(Object.keys(by).map(g => ({ group: g })));
+        let t = this.maPropName(this.ma.property) + ': Toast changes from the menu audit of ' + today() + '\n';
+        groups.forEach(g => { t += '\n' + g.group + '\n' + by[g.group].map(l => '  - ' + l).join('\n') + '\n'; });
+        return t;
+      },
+      maDownloadToast(size) {
+        const rows = this.maToastBatch[size];
+        maDownload(this.ma.property + '_Toast_new_items_' + size + 'oz.csv', maCsv([['Category 1', 'Category 2', 'Category 3', 'Name', 'Price', 'POS Name', 'Kitchen Name', 'Description', 'Calories', 'SKU', 'PLU']]
+          .concat(rows.map(r => [r.cat1, r.cat2, r.cat3, r.name, r.price, r.pos, r.pos, '', '', '', '']))));
+      },
+      maDownloadMi() {
+        maDownload(this.ma.property + '_R365_menu_items.csv', maCsv([['Name', 'Recipe', 'Category 1', 'Category 2', 'Category 3']]
+          .concat(this.maMiRows.map(r => [r.name, r.recipe, r.cat1, r.cat2, r.cat3]))));
+      },
+      maDownloadOperator() { maDownload(this.ma.property + '_Toast_changes.txt', this.maOperatorText(), 'text/plain;charset=utf-8'); },
+      async maConfirm(r) {
+        try { await gas('confirmMenuMatch', this.ma.property, r.kind, r.name, r.item); this.toast('Confirmed.', 'success'); this.maLoadReport(); }
+        catch (err) { this.toast(err.message, 'error'); }
+      },
+      maDay(s) { return maDay(s); },
+      maPartAge(p) { if (!p) return null; return Math.round((Date.now() - Date.parse(p.at)) / 86400000); },
+
+      /* ---------- data: uploads ---------- */
+      async maOnFiles(e) {
+        for (const f of Array.from(e.target.files || [])) {
+          const entry = { id: ++this.ma.up.seq, fileName: f.name, text: null, stage: 'reading', preview: null, error: '', showAll: false };
+          this.ma.up.files.push(entry);
+          try { entry.text = await maReadText(f); this.maPreviewFile(this.ma.up.files.filter(x => x.id === entry.id)[0]); }
+          catch (err) { entry.stage = 'error'; entry.error = err.message; }
+        }
+        e.target.value = '';
+      },
+      async maPreviewFile(f) {
+        if (!f) return;
+        f.stage = 'reading'; f.error = '';
+        try { f.preview = await gas('previewMenuUpload', f.text, f.fileName, this.ma.property); f.stage = 'preview'; }
+        catch (err) { f.preview = null; f.stage = 'error'; f.error = err.message; }
+      },
+      maRepreviewAll() { this.ma.up.files.forEach(f => { if (f.text && f.stage !== 'saved') this.maPreviewFile(f); }); },
+      maDropFile(f) { this.ma.up.files = this.ma.up.files.filter(x => x !== f); },
+      async maCommitAll() {
+        this.ma.up.saving = true;
+        let saved = 0;
+        for (const f of this.ma.up.files.filter(x => x.stage === 'preview')) {
+          f.stage = 'saving';
+          try { f.result = await gas('commitMenuUpload', f.text, f.fileName, this.ma.property); f.stage = 'saved'; saved++; }
+          catch (err) { f.stage = 'error'; f.error = err.message; }
+        }
+        this.ma.up.saving = false;
+        if (saved) { this.toast('Saved ' + saved + ' file' + (saved === 1 ? '' : 's') + '.', 'success'); this.ma.rep = null; await this.maLoadHome(); }
+      },
+      maChangeLine(c) { return [c.kind, c.item, c.before || c.after ? (c.before || '—') + ' → ' + (c.after || '—') : '', c.detail].filter(Boolean).join(' · '); },
+
+      /* ---------- data: guidelines workbook ---------- */
+      maOnWorkbook(e) { this.ma.gw.file = (e.target.files || [])[0] || null; },
+      async maPreviewWorkbook() {
+        const gw = this.ma.gw;
+        gw.loading = true; gw.preview = null;
+        try {
+          const req = gw.file ? { base64: await maReadBase64(gw.file), fileName: gw.file.name } : { sheetId: gw.sheetId };
+          gw.preview = await gas('previewGuidelinesWorkbook', req, this.ma.property);
+        } catch (err) { this.toast(err.message, 'error'); }
+        gw.loading = false;
+      },
+      async maSaveWorkbook() {
+        const gw = this.ma.gw;
+        gw.saving = true;
+        try {
+          const r = await gas('saveMenuGuidelines', this.ma.property, gw.preview.guidelines, gw.preview.source);
+          this.toast('Guidelines saved: ' + r.changes + ' change' + (r.changes === 1 ? '' : 's') + '.', 'success');
+          gw.preview = null; gw.file = null; gw.sheetId = ''; this.ma.gl = null; this.ma.rep = null; await this.maLoadHome();
+        } catch (err) { this.toast(err.message, 'error'); }
+        gw.saving = false;
+      },
+
+      /* ---------- guidelines ---------- */
+      async maLoadGuidelines() {
+        try {
+          this.ma.gl = await gas('getMenuGuidelines', this.ma.property);
+          const t = {};
+          this.ma.gl.lists.forEach(l => {
+            const v = this.ma.gl.guidelines.lists[l] || {};
+            t[l] = Object.keys(v).sort().map(n => v[n] === true ? n : n + ' = ' + v[n]).join('\n');
+          });
+          this.ma.glText = t;
+        } catch (err) { this.toast(err.message, 'error'); }
+      },
+      maSettingValue(k) { const v = this.ma.gl.guidelines.settings[k]; return MA_PCT_SETTINGS.indexOf(k) !== -1 ? Math.round(v * 1000) / 10 : v; },
+      maSetSetting(k, e) {
+        const raw = e.target.value;
+        this.ma.gl.guidelines.settings[k] = MA_PCT_SETTINGS.indexOf(k) !== -1 ? Number(raw) / 100 : (k === 'r365Prefix' ? raw : Number(raw));
+      },
+      maValued(l) { return ['set', 'unit', 'upcharge', 'cocktail'].indexOf(l) !== -1; },
+      async maSaveGuidelines() {
+        const g = this.ma.gl.guidelines, lists = {};
+        try {
+          this.ma.gl.lists.forEach(l => {
+            lists[l] = {};
+            String(this.ma.glText[l] || '').split('\n').map(x => x.trim()).filter(Boolean).forEach(line => {
+              if (!this.maValued(l)) { lists[l][line] = true; return; }
+              const i = line.lastIndexOf('=');
+              if (i === -1) throw new Error(this.ma.gl.listLabels[l] + ': "' + line + '" needs "= value".');
+              lists[l][line.slice(0, i).trim()] = Number(line.slice(i + 1).trim());
+            });
+          });
+        } catch (err) { this.toast(err.message, 'error'); return; }
+        this.ma.glSaving = true;
+        try {
+          const r = await gas('saveMenuGuidelines', this.ma.property, { settings: g.settings, lists: lists }, 'edited in the app');
+          this.toast(r.changes ? 'Saved: ' + r.changes + ' change' + (r.changes === 1 ? '' : 's') + '.' : 'Nothing changed.', 'success');
+          this.ma.rep = null; await this.maLoadGuidelines(); await this.maLoadHome();
+        } catch (err) { this.toast(err.message, 'error'); }
+        this.ma.glSaving = false;
+      },
+
+      /* ---------- requests ---------- */
+      maRequests() { return this.maAudit ? this.maAudit.sections.requests : []; },
+      async maSaveRequest(extra) {
+        this.ma.req.saving = true;
+        try {
+          await gas('saveMenuRequest', Object.assign({ property: this.ma.property }, extra || this.ma.req.form));
+          if (!extra) this.ma.req.form = { item: '', format: '', price: '', vendor: '', r365Name: '', notes: '' };
+          this.toast('Saved.', 'success'); await this.maLoadReport();
+        } catch (err) { this.toast(err.message, 'error'); }
+        this.ma.req.saving = false;
+      },
+      async maSetRequestStatus(r, status) {
+        const all = this.ma.rep.requests || [];
+        const q = all.filter(x => x.id === r.id2)[0];
+        if (q) await this.maSaveRequest(Object.assign({}, q, { status: status }));
+      },
+      async maRemoveRequest(r) {
+        if (!confirm('Delete the request for ' + r.item + '?')) return;
+        try { await gas('removeMenuRequest', r.id2); this.toast('Deleted.', 'success'); await this.maLoadReport(); }
+        catch (err) { this.toast(err.message, 'error'); }
+      },
+
+      /* ---------- changes ---------- */
+      async maLoadChanges() {
+        try { this.ma.changes = await gas('getMenuChanges', this.ma.property, 1000); }
+        catch (err) { this.toast(err.message, 'error'); }
+      },
+      maChangesShown() { return (this.ma.changes || []).filter(c => !this.ma.changesPart || c.part === this.ma.changesPart); },
+      maChangesText() {
+        let t = this.maPropName(this.ma.property) + ': changes\n';
+        this.maChangesShown().forEach(c => { t += '  - ' + maDay(c.at) + ' ' + ((this.ma.home.partLabels || {})[c.part] || c.part) + ': ' + this.maChangeLine(c) + '\n'; });
+        return t;
+      }
+    }
+  };
+</script>

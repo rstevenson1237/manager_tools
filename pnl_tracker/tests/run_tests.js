@@ -1,7 +1,7 @@
 /*
  * Tests for the plain-JavaScript parts of the P&L Tracker (Parse, Budget,
  * Store, Analysis, Review), then the inventory tests (inventory_tests.js).
- * Run with:   node pnl_tracker/tests/run_tests.js
+ * Run with:   node pnl_tracker/tests/run_tests.js (then the inventory, labor and menu audit tests)
  *
  * All data here is made up. Real R365 exports contain the company's
  * financials and are never committed; the same checks were run against them
@@ -613,3 +613,6 @@ require('./inventory_tests.js');
 
 console.log('');
 require('./labor_tests.js');
+
+console.log('');
+require('./menu_audit_tests.js');
