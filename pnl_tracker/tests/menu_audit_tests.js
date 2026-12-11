@@ -24,10 +24,13 @@ const g = h.loadGs(['MenuAudit.gs']);
 const parse = text => h.parseCsv(text.replace(/^﻿/, ''));
 const inv = () => g.maParseInventory_(parse(S.inventoryCsv())).items;
 const toast = () => g.maParseToast_(parse(S.toastCsv())).items;
-const menu = () => g.maParseMenu_(parse(S.menuCsv())).items;
+const recipes = () => g.maParseMenu_(parse(S.menuCsv())).recipes;
 const guide = () => g.maParseGuidelinesWorkbook_(S.workbookSheets()).guidelines;
-const audit = over => g.maBuildAudit_(Object.assign({ property: 'TST1', inventory: inv(), toast: toast(), menu: menu(), guidelines: guide() }, over || {}));
+/** The list after all three uploads, as the sheet would hold it. */
+const list = () => g.maApplyRecipes_(g.maApplyToast_(g.maApplyInventory_([], inv()).items, toast()).items, recipes()).items;
+const audit = over => g.maBuildAudit_(Object.assign({ property: 'TST1', items: list(), guidelines: guide() }, over || {}));
 const names = (rows, f) => rows.map(f || (r => r.item)).sort();
+const flags = items => { const o = {}; items.forEach(i => { o[i.name] = i.recipe + '/' + i.toast + (i.price !== '' ? ' $' + i.price : ''); }); return o; };
 
 /* ------------------------------------------------------------------ reading */
 console.log('Menu audit: reading the files');
@@ -36,38 +39,66 @@ test('each export is recognised by its columns', () => {
   same([S.inventoryCsv(), S.toastCsv(), S.menuCsv(), 'a,b\n1,2\n'].map(t => g.maDetectPart_(parse(t))), ['inventory', 'toast', 'menu', null]);
 });
 
-test('Toast: archived items and modifiers are dropped as the file is read', () => {
-  const t = g.maParseToast_(parse(S.toastCsv()));
-  same([t.total, t.archived, t.modifiers, t.items.length], [23, 1, 1, 21]);
-  assert.ok(!t.items.some(i => i.name === 'TEQ Alpha Blanco 2oz' || i.name === 'ADD SHOT'));
-  same(t.items[0], { id: '1', name: 'TEQ Alpha Blanco', price: 12, created: '2025-02-10' });
-});
-
-test('Toast: a file read with the wrong encoding is pointed out', () => {
-  const t = g.maParseToast_(parse(S.toastCsv([['1', 'TEQ Patr�n Silver', 20, '1/1/2025']])));
-  assert.ok(/wrong encoding/.test(t.warnings[0]));
-});
-
-test('R365 menu items: the property prefix is found and removed; other locations are left out', () => {
-  const m = g.maParseMenu_(parse(S.menuCsv()));
-  same([m.prefix, m.items.length, m.items[0].name, m.items[0].recipe], ['Sample', 20, 'TEQ Alpha Blanco', 'MI TEQ Alpha Blanco 2oz']);
-  assert.ok(/1 rows belong to another location/.test(m.warnings[0]));
-  same(m.items.filter(i => i.name === 'TACO PLATE')[0].recipe, '');
-});
-
-test('inventory: cost, quantity, usage and categories', () => {
-  const i = inv().filter(x => x.name === 'SCOTCH Used Untracked')[0];
-  same([i.uom, i.cost, i.qty, i.used, i.theo, i.cat1, i.cat2], ['BTL (750 ML)', 50.8, 1, 2, 0, 'Liquor', 'Scotch']);
+test('inventory: beverage items only, with cost, quantity and categories', () => {
+  const p = g.maParseInventory_(parse(S.inventoryCsv()));
+  same([p.items.length, p.skipped], [18, 2]);
+  const i = p.items.filter(x => x.name === 'SCOTCH Used Untracked')[0];
+  same(i, { name: 'SCOTCH Used Untracked', uom: 'BTL (750 ML)', cost: 50.8, qty: 1, cat1: 'Liquor', cat2: 'Scotch', cat3: '' });
   assert.throws(() => g.maParseInventory_(parse('Item Name,Unit of Measure\nX,BTL\n')), /no cost column/);
 });
 
-test('names compare without accents, prefixes, punctuation and size', () => {
-  same([g.maKey_('TEQ Tapatío Añejo'), g.maKey_("Tapatio Anejo"), g.maSplitSize_('TEQ X 1oz'), g.maSplitSize_('Y DOUBLE').size, g.maSplitSize_('Z').size],
-    ['tapatio anejo', 'tapatio anejo', { base: 'TEQ X', size: 1 }, 'DOUBLE', null]);
-  assert.ok(g.maLoose_('casa noble anejo marques', 'casa noble marques anejo'));
-  assert.ok(g.maLoose_('cazcanes extra anejo 2019', 'cazcanes extra anejo'));
-  assert.ok(!g.maLoose_('makers mark', 'makers mark 46'), '46 is part of the name, not a vintage');
-  assert.ok(!g.maLoose_('patron silver', 'patron ahumado silver'));
+test('Toast: archived items and modifiers are dropped as the file is read', () => {
+  const t = g.maParseToast_(parse(S.toastCsv()));
+  same([t.total, t.archived, t.modifiers, t.items.length], [19, 1, 1, 17]);
+  assert.ok(!t.items.some(i => i.name === 'VODKA Missing Toast' || i.name === 'ADD SHOT'));
+  same(t.items[0], { name: 'TEQ Alpha Blanco', price: 12, created: '2025-02-10' });
+  assert.ok(/wrong encoding/.test(g.maParseToast_(parse(S.toastCsv([['1', 'TEQ Patr�n Silver', 20, '1/1/2025']]))).warnings[0]));
+});
+
+test('R365 menu items: assigned recipes of this location only', () => {
+  const m = g.maParseMenu_(parse(S.menuCsv()));
+  same([m.prefix, m.recipes.length], ['Sample', 14]);
+  assert.ok(m.recipes.indexOf('MI RUM No Recipe 2oz') === -1, 'another location');
+  assert.ok(/1 rows belong to another location/.test(m.warnings[0]));
+  same([g.maRecipeItemNames_('MI TEQ X 1oz'), g.maRecipeItemNames_('MI GL RED Y'), g.maRecipeItemNames_('MI DRAFT Z 16oz')],
+    [['teq x'], ['gl red y', 'red y'], ['draft z']]);
+});
+
+/* ------------------------------------------------------------------ the list */
+console.log('Menu audit: the list');
+
+test('a first inventory: every item needs a recipe link and a Toast update', () => {
+  const r = g.maApplyInventory_([], inv());
+  same([r.items.length, r.added.length, r.dropped.length, r.kept], [18, 18, 0, 0]);
+  same(r.items[0], Object.assign({}, inv()[0], { recipe: 'No', toast: 'Needs update', price: '' }));
+});
+
+test('Toast: OK with its price when a live button has the exact name, otherwise Needs update', () => {
+  const r = g.maApplyToast_(g.maApplyInventory_([], inv()).items, toast());
+  same([r.ok, r.update.sort()], [12, ['CORD Ingredient Only', 'GIN Do Not Use', 'SHERRY Cheap', 'TEQ Cazcanes Extra Anejo', 'TEQ Weird Unit', 'VODKA Missing Toast']]);
+  const f = flags(r.items);
+  same([f['TEQ Alpha Blanco'], f['VODKA Missing Toast'], f['TEQ Cazcanes Extra Anejo']], ['No/OK $12', 'No/Needs update', 'No/Needs update'],
+    'the newest of two same-named buttons; archived and other names do not count');
+});
+
+test('R365: linked when an assigned recipe is named for the item', () => {
+  const r = g.maApplyRecipes_(g.maApplyInventory_([], inv()).items, recipes());
+  same([r.linked, r.unlinked.sort()], [12, ['CORD Ingredient Only', 'RUM No Recipe', 'SHERRY Cheap', 'TEQ Cazcanes Extra Anejo', 'TEQ Weird Unit', 'VODKA Missing Toast']]);
+  same(flags(r.items)['RED Sample Malbec'], 'Yes/Needs update', 'MI BTL RED … links the wine');
+});
+
+test('a new inventory keeps the flags of items still stocked', () => {
+  const before = list();
+  const next = g.maParseInventory_(parse(S.inventoryCsv(S.INV.filter(r => r[0] !== 'TEQ Old Stock').concat([['MEZCAL New One', 'BTL (750 ML)', 60, 2, 0, 0, 'Liquor', 'Mezcal']])))).items;
+  const r = g.maApplyInventory_(before, next);
+  same([r.added, r.dropped, r.kept], [['MEZCAL New One'], ['TEQ Old Stock'], 17]);
+  const f = flags(r.items);
+  same([f['TEQ Alpha Reposado'], f['MEZCAL New One']], ['Yes/OK $20', 'No/Needs update']);
+});
+
+test('list rows round-trip through the sheet', () => {
+  const L = list();
+  same(L.map(i => g.maItemFromRow_(g.maItemRow_('TST1', i))), L);
 });
 
 /* ------------------------------------------------------------------ guidelines */
@@ -130,71 +161,38 @@ test('wine and beer: bottle, glass, each and draft', () => {
 /* ------------------------------------------------------------------ the checks */
 console.log('Menu audit: the checks');
 
-test('conflicting Toast entries: two live items for the same pour', () => {
-  const c = audit().sections.conflict;
-  same(c.map(x => [x.item, x.pour, x.differ, x.entries.map(e => e.name + ' $' + e.price + (e.keep ? ' keep' : ''))]),
-    [['TEQ Alpha Blanco', '1 oz', true, ['TEQ Alpha Blanco 1oz $6 keep', 'Alpha Blanco 1oz $8']]]);
-});
-
-test('prices against the guidelines, liquor, wine and beer', () => {
-  const p = audit().sections.price;
-  same(p.map(x => x.toast + ' ' + x.price + '→' + x.target + ' ' + x.dir).sort(), [
-    'Alpha Blanco 1oz 8→6 over', 'BTL Sample Lager 7→6 over', 'GL Sample Malbec 14→12 over',
-    'SCOTCH Used Untracked 22→24 under', 'TEQ Alpha Reposado 20→24 under']);
-  const r = p.filter(x => x.toast === 'TEQ Alpha Reposado')[0];
-  same([r.pour, r.basis, r.unitCost, r.costLabel, Math.round(r.pourCost * 100)], ['2 oz', '17%', 2, 'oz', 20]);
-  same(audit({ guidelines: Object.assign(guide(), { settings: Object.assign(guide().settings, { tolerance: 3 }) }) }).sections.price.length, 1, 'only the $4 gap at a $3 tolerance');
-});
-
-test('in inventory, not in Toast; with the Toast and R365 import rows', () => {
-  const a = audit().sections.notInToast;
-  same(names(a), ['SHERRY Cheap', 'TEQ Cazcanes Extra Anejo', 'TEQ Weird Unit', 'VODKA Missing Toast']);
+test('needs updating in Toast, with the Toast batch rows', () => {
+  const a = audit().sections.toast;
+  same(names(a), ['SHERRY Cheap', 'TEQ Cazcanes Extra Anejo', 'TEQ Weird Unit', 'VODKA Missing Toast'], 'the ignore, 86 and do-not-use lists are left out');
   const v = a.filter(x => x.item === 'VODKA Missing Toast')[0];
+  same([v.target, v.pour, v.onHand], [12, '2 oz', true]);
   same(v.toastRows.map(r => [r.name, r.price, r.pos]), [['VODKA Missing Toast', 12, 'Missing Toast 2oz'], ['VODKA Missing Toast 1oz', 6, 'Missing Toast 1oz']]);
-  same(v.miRows.map(r => r.name + ' | ' + r.recipe), ['Sample - VODKA Missing Toast | MI VODKA Missing Toast 2oz', 'Sample - VODKA Missing Toast 1oz | MI VODKA Missing Toast 1oz']);
-  assert.ok(!a.some(x => x.item === 'CORD Ingredient Only'), 'the ignore list is left out');
 });
 
-test('in inventory, no recipe; live in Toast, no recipe', () => {
+test('needs a recipe link, with the R365 menu item rows', () => {
+  const a = audit().sections.recipe;
+  same(names(a), ['RUM No Recipe', 'SHERRY Cheap', 'TEQ Cazcanes Extra Anejo', 'TEQ Weird Unit', 'VODKA Missing Toast']);
+  same(a.filter(x => x.inToast).map(x => x.item), ['RUM No Recipe']);
+  same(a.filter(x => x.item === 'VODKA Missing Toast')[0].miRows.map(r => r.name + ' | ' + r.recipe),
+    ['Sample - VODKA Missing Toast | MI VODKA Missing Toast 2oz', 'Sample - VODKA Missing Toast 1oz | MI VODKA Missing Toast 1oz']);
+});
+
+test('the recorded Toast price against the guideline: liquor, wine and beer', () => {
+  const p = audit().sections.price;
+  same(p.map(x => x.item + ' ' + x.price + '→' + x.target + ' ' + x.dir).sort(), [
+    'BEER Sample Lager 7→6 over', 'SCOTCH Used Untracked 22→24 under', 'TEQ Alpha Reposado 20→24 under']);
+  const r = p.filter(x => x.item === 'TEQ Alpha Reposado')[0];
+  same([r.pour, r.basis, r.unitCost, r.costLabel, Math.round(r.pourCost * 100)], ['2 oz', '17%', 2, 'oz', 20]);
+  same(audit({ guidelines: Object.assign(guide(), { settings: Object.assign(guide().settings, { tolerance: 3 }) }) }).sections.price.map(x => x.item), ['TEQ Alpha Reposado'], 'only the $4 gap at a $3 tolerance');
+});
+
+test('cost and unit problems; property lists out of date', () => {
   const s = audit().sections;
-  same(names(s.noRecipe), ['RUM No Recipe', 'SHERRY Cheap', 'TEQ Cazcanes Extra Anejo', 'TEQ Weird Unit', 'VODKA Missing Toast']);
-  same(s.noRecipe.filter(x => x.sold).map(x => x.item), ['RUM No Recipe']);
-  same(names(s.toastNoRecipe, r => r.toast + (r.sold ? ' sold' : ' never sold')), ['Cazcanes Extra Anejo 2019 1oz never sold', 'RUM No Recipe never sold']);
-  same(s.toastNoRecipe.filter(x => x.toast === 'RUM No Recipe')[0].miRows[0].recipe, 'MI RUM No Recipe 2oz');
-});
-
-test('mapped to the wrong recipe: another product, or another size', () => {
-  const r = audit().sections.recipeLink;
-  same(r.map(x => x.toast + ': ' + x.problem + ' → ' + x.miRows[0].recipe), [
-    'TEQ Alpha Reposado 1oz: wrong product → MI TEQ Alpha Reposado 1oz', 'TEQ Rail Blanco 1oz: wrong size → MI TEQ Rail Blanco 1oz']);
-});
-
-test('used, but nothing deducted it; cost and unit problems', () => {
-  const s = audit().sections;
-  same(s.noDepletion.map(x => [x.item, x.used, x.cost]), [['RUM No Recipe', 1, 33.8], ['SCOTCH Used Untracked', 2, 101.6]]);
   same(names(s.costUnit, r => r.item + ': ' + r.issue.split(' ')[0]), ['SHERRY Cheap: Cost', 'TEQ Weird Unit: Unit']);
-});
-
-test('property lists out of date', () => {
-  same(names(audit().sections.lists, r => r.item + ': ' + r.issue), [
+  same(names(s.lists, r => r.item + ': ' + r.issue), [
     'GIN Do Not Use: Marked do not use, but 2 on hand',
     'TEQ Old Stock: On the 86 list and sold through, but still live in Toast',
     'TEQ Set Anejo: Set price $15 an oz is now 27% pour cost ($4.00 an oz)']);
-});
-
-test('naming and price clean-up; food is left out', () => {
-  const s = audit().sections;
-  same(names(s.naming, r => r.toast + ': ' + r.issue.split(' ').slice(0, 3).join(' ')), [
-    'Alpha Blanco 1oz: No category prefix', 'TEQ Alpha Blanco DOUBLE: DOUBLE is not', 'TEQ Set Anejo 1oz: No base price']);
-  assert.ok(!JSON.stringify(s).includes('TACO PLATE'));
-});
-
-test('a close name is suggested, and counts once confirmed', () => {
-  const s = audit().sections;
-  same(s.suggest.map(x => [x.kind, x.name, x.item]), [['toast', 'Cazcanes Extra Anejo 2019 1oz', 'TEQ Cazcanes Extra Anejo']]);
-  const c = audit({ matches: [{ kind: 'toast', name: 'Cazcanes Extra Anejo 2019 1oz', item: 'TEQ Cazcanes Extra Anejo' }] }).sections;
-  same([c.suggest.length, c.notInToast.some(x => x.item === 'TEQ Cazcanes Extra Anejo'), c.toastNoRecipe.filter(x => x.toast.indexOf('Cazcanes') === 0)[0].item],
-    [0, false, 'TEQ Cazcanes Extra Anejo']);
 });
 
 test('requests: followed from R365 to Toast to a recipe', () => {
@@ -206,44 +204,19 @@ test('requests: followed from R365 to Toast to a recipe', () => {
     'Rum no recipe: in Toast, no recipe', 'TEQ Alpha Blanco: in Toast with a recipe']);
 });
 
-test('rows group by category in the R365 order', () => {
+test('totals; rows group by category in the R365 order', () => {
+  same(audit().totals, { items: 18, value: maValue(), toastOk: 12, linked: 12 });
   same(g.maGroupRows_([{ group: 'Wine' }, { group: 'Mezcal' }, { group: 'Zz' }, { group: 'Tequila' }, { group: 'Not in inventory' }]).map(x => x.group),
     ['Tequila', 'Mezcal', 'Wine', 'Not in inventory', 'Zz']);
 });
+function maValue() { return Math.round(inv().reduce((t, i) => t + i.qty * i.cost, 0) * 100) / 100; }
 
 test('import files: Toast batch and R365 menu items', () => {
-  const v = audit().sections.notInToast.filter(x => x.item === 'VODKA Missing Toast')[0];
+  const s = audit().sections;
+  const v = s.toast.filter(x => x.item === 'VODKA Missing Toast')[0], m = s.recipe.filter(x => x.item === 'VODKA Missing Toast')[0];
   same(g.maToastBatchCsv_(v.toastRows).split('\r\n').slice(0, 2), ['Category 1,Category 2,Category 3,Name,Price,POS Name,Kitchen Name,Description,Calories,SKU,PLU',
     'Liquor,Vodka,,VODKA Missing Toast,12,Missing Toast 2oz,Missing Toast 2oz,,,,']);
-  same(g.maMenuItemCsv_(v.miRows.concat(v.miRows)).split('\r\n').length, 4, 'header, two rows, no duplicates');
-});
-
-/* ------------------------------------------------------------------ change call-outs */
-console.log('Menu audit: change call-outs');
-
-test('inventory: new, gone, cost (with the guideline price) and unit changes', () => {
-  const before = inv();
-  const after = g.maParseInventory_(parse(S.inventoryCsv(S.INV.filter(r => r[0] !== 'TEQ Old Stock').map(r =>
-    r[0] === 'TEQ Alpha Reposado' ? [r[0], r[1], 84.50, r[3], r[4], r[5], r[6], r[7]] :
-    r[0] === 'TEQ Alpha Blanco' ? [r[0], 'BTL (750 ML)', r[2], 0, r[4], r[5], r[6], r[7]] : r).concat([['MEZCAL New One', 'BTL (750 ML)', 60, 2, 0, 0, 'Liquor', 'Mezcal']])))).items;
-  same(g.maDiffInventory_(before, after, guide()).map(c => c.kind + ': ' + c.item + (c.detail ? ' (' + c.detail + ')' : '')), [
-    'unit change: TEQ Alpha Blanco', 'sold through: TEQ Alpha Blanco', 'cost change: TEQ Alpha Reposado (Guideline 2 oz price $24 → $30)',
-    'new product: MEZCAL New One (Liquor · Mezcal)', 'product gone: TEQ Old Stock (No longer in the R365 export)']);
-  same(g.maDiffPart_('inventory', [], after, guide()).map(c => c.kind), ['first']);
-});
-
-test('Toast: new, archived, renamed and repriced (by Toast ID)', () => {
-  const after = g.maParseToast_(parse(S.toastCsv(S.TOAST.filter(r => r[0] !== '12').map(r =>
-    r[0] === '4' ? [r[0], r[1], 24, r[3]] : r[0] === '6' ? [r[0], 'TEQ Rail Blanco 2oz', r[2], r[3]] : r).concat([['30', 'TEQ Brand New', 15, '12/1/2026']])))).items;
-  same(g.maDiffToast_(toast(), after).map(c => c.kind + ': ' + c.item + ' ' + c.before + '→' + c.after), [
-    'price change: TEQ Alpha Reposado $20→$24', 'renamed: TEQ Rail Blanco 2oz TEQ Rail Blanco→TEQ Rail Blanco 2oz', 'new Toast item: TEQ Brand New →$15',
-    'archived: TEQ Old Stock $14→']);
-});
-
-test('R365 menu items: recipes assigned, changed and removed', () => {
-  const after = g.maParseMenu_(parse(S.menuCsv(S.MENU.map(r => r[0] === 'TEQ Alpha Reposado 1oz' ? [r[0], 'MI TEQ Alpha Reposado 1oz', r[2], r[3]]
-    : r[0] === 'TEQ Old Stock' ? [r[0], '', r[2], r[3]] : r).concat([['RUM No Recipe', 'MI RUM No Recipe 2oz', 'Liquor', 'Rum']])))).items;
-  same(g.maDiffMenu_(menu(), after).map(c => c.kind + ': ' + c.item), ['recipe changed: TEQ Alpha Reposado 1oz', 'recipe removed: TEQ Old Stock', 'recipe assigned: RUM No Recipe']);
+  same(g.maMenuItemCsv_(m.miRows.concat(m.miRows)).split('\r\n').length, 4, 'header, two rows, no duplicates');
 });
 
 /* ------------------------------------------------------------------ the endpoints */
@@ -276,71 +249,88 @@ const loaded = (user) => {
   return a;
 };
 
-test('setup adds the Bev tabs', () => {
+test('setup adds one items tab, plus guidelines and requests', () => {
   const n = app().dataSpreadsheet_().getSheets().map(s => s.getName());
-  ['Bev Items', 'Bev Toast', 'Bev Menu Items', 'Bev Guidelines', 'Bev Parts', 'Bev Changes', 'Bev Requests', 'Bev Matches'].forEach(x => assert.ok(n.indexOf(x) !== -1, x));
+  ['Bev Audit', 'Bev Guidelines', 'Bev Requests'].forEach(x => assert.ok(n.indexOf(x) !== -1, x));
+  ['Bev Items', 'Bev Toast', 'Bev Menu Items', 'Bev Parts', 'Bev Changes', 'Bev Matches'].forEach(x => assert.ok(n.indexOf(x) === -1, x));
 });
 
-test('upload: the preview writes nothing; saving keeps live Toast items only', () => {
+test('upload: Toast and R365 need the inventory first; the preview writes nothing', () => {
   const a = app('rm@example.com');
   const ss = a.dataSpreadsheet_();
-  const pv = a.previewMenuUpload(S.toastCsv(), 'MenuItem_Export.csv', 'TST1');
-  same([pv.part, pv.rows, pv.extra.archived, pv.extra.modifiers, pv.changeCounts], ['toast', 21, 1, 1, { first: 1 }]);
-  same(a.readDataRows_(ss, 'bevToast').length, 0);
-  const res = a.commitMenuUpload(S.toastCsv(), 'MenuItem_Export.csv', 'TST1');
-  same([res.part, res.rows], ['toast', 21]);
-  same(a.readDataRows_(ss, 'bevToast').length, 21);
+  const early = a.previewMenuUpload(S.toastCsv(), 'MenuItem_Export.csv', 'TST1');
+  same([early.part, early.ready], ['toast', false]);
+  assert.throws(() => a.commitMenuUpload(S.toastCsv(), 'MenuItem_Export.csv', 'TST1'), /save the inventory export first/);
+  const pv = a.previewMenuUpload(S.inventoryCsv(), 'VarianceDetails.csv', 'TST1');
+  same([pv.part, pv.rows, pv.summary.addedCount, pv.summary.skipped], ['inventory', 18, 18, 2]);
+  same(a.readDataRows_(ss, 'bevAudit').length, 0);
+  same(a.commitMenuUpload(S.inventoryCsv(), 'VarianceDetails.csv', 'TST1').summary, '18 new, 0 no longer stocked');
+  same(a.readDataRows_(ss, 'bevAudit').length, 18);
   assert.throws(() => a.previewMenuUpload('a,b\n1,2\n', 'x.csv', 'TST1'), /Not recognised/);
   assert.throws(() => a.previewMenuUpload(S.toastCsv(), 'x.csv', ''), /Choose the property/);
 });
 
-test('upload: replaces only that property and part, and records the changes', () => {
+test('upload: Toast and R365 only set the flags; one sheet holds everything', () => {
   const a = loaded();
   const ss = a.dataSpreadsheet_();
-  a.commitMenuUpload(S.toastCsv(), 'other.csv', 'TST2');
-  const changed = S.toastCsv(S.TOAST.map(r => r[0] === '4' ? [r[0], r[1], 24, r[3]] : r));
-  const pv = a.previewMenuUpload(changed, 'MenuItem_Export_2.csv', 'TST1');
-  same([pv.changeCounts, pv.onFile.file], [{ 'price change': 1 }, 'MenuItem_Export.csv']);
-  a.commitMenuUpload(changed, 'MenuItem_Export_2.csv', 'TST1');
-  same([a.readMenuPart_(ss, 'TST1', 'toast').length, a.readMenuPart_(ss, 'TST2', 'toast').length], [21, 21]);
+  same(a.readDataRows_(ss, 'bevAudit').length, 18, 'one row per beverage inventory item, no Toast or recipe rows');
+  same(flags(a.readMenuItems_(ss, 'TST1')), flags(list()));
+  const pv = a.previewMenuUpload(S.toastCsv(S.TOAST.map(r => r[0] === '4' ? [r[0], r[1], 24, r[3]] : r)), 'MenuItem_Export_2.csv', 'TST1');
+  same([pv.summary.ok, pv.summary.changed, pv.onFile.file], [12, 1, 'MenuItem_Export.csv']);
+  const h = a.getMenuAuditHome().properties.filter(p => p.code === 'TST1')[0];
+  same([h.counts, h.parts.toast.summary, h.parts.menu.summary], [{ items: 18, toastOk: 12, linked: 12 }, '12 in Toast, 6 need updating', '12 linked, 6 need linking']);
+});
+
+test('upload: a new inventory keeps the flags; the report says when Toast is older', () => {
+  const a = loaded();
+  const t0 = Date.now(); while (Date.now() < t0 + 5) { /* the next upload gets a later timestamp */ }
+  a.commitMenuUpload(S.inventoryCsv(S.INV.concat([['MEZCAL New One', 'BTL (750 ML)', 60, 2, 0, 0, 'Liquor', 'Mezcal']])), 'VarianceDetails_2.csv', 'TST1');
   const rep = a.getMenuAuditReport('TST1');
-  same(rep.changes.map(c => c.kind + ': ' + c.item), ['price change: TEQ Alpha Reposado']);
-  same([rep.parts.toast.file, rep.missing, rep.guidelinesOnFile], ['MenuItem_Export_2.csv', [], true]);
-  assert.ok(!rep.audit.sections.price.some(x => x.toast === 'TEQ Alpha Reposado'), 'repriced to the guideline');
+  same([rep.items.length, flags(rep.items)['TEQ Alpha Reposado'], flags(rep.items)['MEZCAL New One']], [19, 'Yes/OK $20', 'No/Needs update']);
+  same(rep.stale, ['toast', 'menu']);
 });
 
 test('report through the endpoint matches the engine', () => {
   const a = loaded('viewer@example.com');
   const r = a.getMenuAuditReport('TST1');
-  same(r.audit.counts, audit().counts);
+  same([r.audit.counts, r.missing], [audit().counts, []]);
   same(a.getMenuAuditReport('TST2').audit, null);
-  same(a.getMenuAuditHome().properties.filter(p => p.code === 'TST1')[0].parts.toast.file, 'MenuItem_Export.csv');
+});
+
+test('a flag set by hand', () => {
+  const a = loaded('rm@example.com');
+  a.setMenuItem('TST1', 'RUM No Recipe', { recipe: 'Yes' });
+  a.setMenuItem('TST1', 'TEQ Alpha Reposado', { price: 24 });
+  a.setMenuItem('TST1', 'SHERRY Cheap', { toast: 'OK', price: 9 });
+  const f = flags(a.getMenuAuditReport('TST1').items);
+  same([f['RUM No Recipe'], f['TEQ Alpha Reposado'], f['SHERRY Cheap']], ['Yes/OK $12', 'Yes/OK $24', 'No/OK $9']);
+  same(flags([a.setMenuItem('TST1', 'SHERRY Cheap', { toast: 'Needs update' })])['SHERRY Cheap'], 'No/Needs update', 'no price without a button');
+  assert.throws(() => a.setMenuItem('TST1', 'Nope', { recipe: 'Yes' }), /not in the inventory/);
+  a.__setUser('viewer@example.com');
+  assert.throws(() => a.setMenuItem('TST1', 'RUM No Recipe', { recipe: 'No' }), /administrator or an inventory reviewer/);
 });
 
 test('the R365 prefix is remembered from the menu items upload', () => {
   const a = app();
+  a.commitMenuUpload(S.inventoryCsv(), 'VarianceDetails.csv', 'TST1');
   a.commitMenuUpload(S.menuCsv(), 'MenuItems.csv', 'TST1');
   same(a.getMenuGuidelines('TST1').guidelines.settings.r365Prefix, 'Sample');
 });
 
-test('guidelines: saving records each change; saving again with nothing new records nothing', () => {
+test('guidelines: saving reports the changes; saving again with nothing new changes nothing', () => {
   const a = loaded();
   const G = a.getMenuGuidelines('TST1').guidelines;
   G.settings.rail = 14; G.lists.d86['RUM No Recipe'] = true;
   same(a.saveMenuGuidelines('TST1', G).changes, 2);
   same(a.saveMenuGuidelines('TST1', G).changes, 0);
-  same(a.getMenuChanges('TST1').filter(c => c.part === 'guidelines').map(c => c.kind + ' ' + c.item), ['setting rail', 'added to 86 list RUM No Recipe']);
+  same(a.getMenuAuditReport('TST1').parts.guidelines.summary, '2 changes');
 });
 
-test('matches and requests', () => {
+test('requests', () => {
   const a = loaded('rm@example.com');
-  a.confirmMenuMatch('TST1', 'toast', 'Cazcanes Extra Anejo 2019 1oz', 'TEQ Cazcanes Extra Anejo');
-  same(a.getMenuAuditReport('TST1').audit.counts.suggest, 0);
   const q = a.saveMenuRequest({ property: 'TST1', item: 'VODKA Missing Toast', vendor: 'Sample Dist.', price: 30 });
   a.saveMenuRequest(Object.assign({}, q, { status: 'Ordered' }));
-  const rep = a.getMenuAuditReport('TST1');
-  same(rep.audit.sections.requests.map(x => x.status + ' ' + x.stage), ['Ordered in R365, not in Toast']);
-  same(rep.changes.filter(c => c.part === 'requests').map(c => c.kind), ['new request', 'request ordered']);
+  same(a.getMenuAuditReport('TST1').audit.sections.requests.map(x => x.status + ' ' + x.stage), ['Ordered in R365, not in Toast']);
   same(a.removeMenuRequest(q.id), { removed: true });
   assert.throws(() => a.saveMenuRequest({ property: 'TST1', item: '' }), /Name the product/);
 });

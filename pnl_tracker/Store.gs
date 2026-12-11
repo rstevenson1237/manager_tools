@@ -33,14 +33,13 @@
  *   Labor Items   what a week report names, and nothing else: the people off
  *            the schedule, on overtime, scheduled over 40 hours, the managers'
  *            schedule, and one summary row. About 60 rows a property-week.
- *   Bev Items, Bev Toast, Bev Menu Items, Bev Guidelines  the beverage menu
- *            audit's data set (MenuAudit.gs): the latest version of each part,
- *            one row per item per property. An upload replaces that
- *            property's rows of that part. Toast keeps live items only.
- *   Bev Parts     which file each part came from, when and from whom.
- *   Bev Changes   the change call-outs: one row per change an upload or a
- *            guideline edit made. Append only.
- *   Bev Requests, Bev Matches  new product requests; confirmed name matches.
+ *   Bev Audit     the beverage menu audit (MenuAudit.gs): one row per
+ *            beverage item in each property's latest R365 inventory, with
+ *            Recipe Linked (Yes / No), Toast (OK / Needs update) and the
+ *            Toast price. The Toast and R365 menu item exports only set
+ *            these flags; they are not kept.
+ *   Bev Guidelines, Bev Requests  pricing guidelines per property; new
+ *            product requests.
  *   _Config  settings (viewers, properties, flag rule, inventory, labor).
  ******************************************************************************/
 
@@ -66,15 +65,11 @@ const SHEETS = {
     'Actual $', 'Scheduled $', 'Other $', 'Employees', 'OT Premium $', 'Added Hrs', 'Added $'] },
   laborItems: { name: 'Labor Items', headers: ['Week', 'Property', 'Section', 'Employee', 'Jobs', 'Group', 'Sched Hrs', 'Actual Hrs',
     'Hours', 'Amount', 'Detail'] },
-  bevItems: { name: 'Bev Items', headers: ['Property', 'Item', 'UofM', 'Cost', 'Qty', 'Category 1', 'Category 2', 'Category 3', 'Used', 'Theoretical'] },
-  bevToast: { name: 'Bev Toast', headers: ['Property', 'Toast ID', 'Name', 'Price', 'Created'] },
-  bevMenu: { name: 'Bev Menu Items', headers: ['Property', 'Name', 'Recipe', 'Category 1', 'Category 2', 'Category 3'] },
+  bevAudit: { name: 'Bev Audit', headers: ['Property', 'Item', 'UofM', 'Cost', 'Qty', 'Category 1', 'Category 2', 'Category 3',
+    'Recipe Linked', 'Toast', 'Toast Price'] },
   bevGuide: { name: 'Bev Guidelines', headers: ['Property', 'Kind', 'Name', 'Value'] },
-  bevParts: { name: 'Bev Parts', headers: ['Property', 'Part', 'File', 'Uploaded At', 'Uploaded By', 'Rows', 'Detail', 'Upload ID'] },
-  bevChanges: { name: 'Bev Changes', headers: ['Property', 'At', 'Part', 'Kind', 'Item', 'Before', 'After', 'Detail', 'By', 'Upload ID'] },
   bevRequests: { name: 'Bev Requests', headers: ['Request ID', 'Property', 'Status', 'Item', 'Format', 'Price', 'Vendor', 'R365 Name',
-    'Requested At', 'Requested By', 'Notes'] },
-  bevMatches: { name: 'Bev Matches', headers: ['Property', 'Kind', 'Name', 'Inventory Item', 'By', 'At'] }
+    'Requested At', 'Requested By', 'Notes'] }
 };
 
 /** Key used in Tags for the manager's free-text note on a whole month. */

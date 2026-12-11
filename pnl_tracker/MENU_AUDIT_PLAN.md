@@ -19,6 +19,21 @@ level: the region keeps each property's data set current, runs the report,
 and sends each operator the list of changes to make. Section 9 describes the
 report built from the Maximon files.
 
+> **Revision, December 2026: the audit was pulled back.** The R365
+> inventory is the source of truth, and the audit keeps one sheet,
+> **Bev Audit**: one row per beverage inventory item, with two flags.
+> *Recipe linked* is Yes or No. *Toast* is OK, with the price of the live
+> button named exactly as the item, or Needs update. The Toast and R365
+> menu item exports only set those flags and are not kept. Gone with
+> them: the change call-outs (section 3), close-name matching (section 8),
+> and the checks that needed the full Toast or recipe data (conflicting
+> entries, wrong recipe, used but not deducted, naming clean-up). The
+> report now has: needs updating in Toast, needs a recipe link, Toast price
+> off the guideline, cost or unit problems, property lists, and requests.
+> The guidelines, pricing rule (section 4) and import files (section 6) are
+> unchanged. The rest of this document is the original design, kept for
+> reference; the README describes what is built.
+
 ---
 
 ## 1. Workflow
@@ -293,25 +308,21 @@ Built like the inventory check and the labor review:
 |---|---|
 | `MenuAudit.gs` | Reads each part, compares a new upload with the one on file, matches names, runs the checks, builds the report and the import files. No Apps Script services, so it is tested in Node. |
 | `MenuAuditApi.gs` | Endpoints: preview and save a part, edit the guidelines and requests, confirm a match, the report, the import files. |
-| `MenuAuditView.html`, `MenuAuditScript.html` | The tab: Report, Data, Guidelines, Requests, Changes. |
+| `MenuAuditView.html`, `MenuAuditScript.html` | The tab: Report, Items, Data, Guidelines, Requests. |
 | `tests/menu_audit_tests.js` | Made-up sample files covering each check and each call-out. Real exports are never committed. |
 
-New tabs in the data workbook, added by running `setup()` once more. Each
-holds every property, one row per item:
+New tabs in the data workbook, added by running `setup()` once more
+(revised December 2026, see the note at the top):
 
 | Tab | Holds |
 |---|---|
-| `Bev Items` | The latest inventory items per property |
-| `Bev Toast` | The latest live Toast items per property (archived items and modifiers are dropped) |
-| `Bev Parts` | One row per upload: property, part, file, date, who, rows |
-| `Bev Menu Items` | The latest beverage R365 menu items and their recipes per property |
+| `Bev Audit` | One row per beverage inventory item per property: item, unit, cost, on hand, categories, Recipe Linked, Toast, Toast Price |
 | `Bev Guidelines` | Settings and lists per property |
 | `Bev Requests` | New product requests and their status |
-| `Bev Changes` | The change log: one row per call-out, with the upload it came from |
-| `Bev Matches` | Confirmed name matches per property |
 
-An upload replaces that property's rows in its tab and adds its call-outs to
-`Bev Changes`. For ten properties this is about 30,000 rows in all.
+An inventory upload replaces that property's rows and keeps the flags of
+items still stocked; a Toast or R365 menu item upload rewrites the flags.
+The date of each upload is read from the existing `Uploads` tab.
 
 All four steps are built: reading and comparing each part, matching and
 the checks, the tab, and the import files. Run against the Maximon files

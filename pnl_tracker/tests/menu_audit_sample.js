@@ -1,8 +1,8 @@
 /*
  * Made-up exports for the menu audit tests: an R365 Variance Details
  * inventory, a Toast Menu Item Export, an R365 Menu Items export and the
- * values of a Liquor Cost Guidelines workbook. Every check and call-out has
- * at least one item here. Nothing is real.
+ * values of a Liquor Cost Guidelines workbook. Every check has at least one
+ * item here. Nothing is real.
  */
 const csv = rows => rows.map(r => r.map(v => {
   const s = v == null ? '' : String(v);
@@ -22,10 +22,10 @@ const INV = [
   ['CORD Ingredient Only', 'BTL (1 L)', 20, 2, 0.5, 0, 'Liquor', 'Cordial'],       // ignore list
   ['TEQ Old Stock', 'BTL (1 L)', 40, 0, 0, 0, 'Liquor', 'Tequila'],                // 86 list, sold through, still in Toast
   ['GIN Do Not Use', 'BTL (1 L)', 30, 2, 0, 0, 'Liquor', 'Gin'],                   // do not use, still on hand
-  ['VODKA Missing Toast', 'BTL (1 L)', 33.80, 4, 0, 0, 'Liquor', 'Vodka'],         // not in Toast, no recipe, 1 oz offered
-  ['RUM No Recipe', 'BTL (1 L)', 33.80, 2, 1, 0, 'Liquor', 'Rum'],                 // in Toast, no recipe, never sold
-  ['SCOTCH Used Untracked', 'BTL (750 ML)', 50.80, 1, 2, 0, 'Liquor', 'Scotch'],   // used 2, nothing deducted
-  ['TEQ Cazcanes Extra Anejo', 'BTL (750 ML)', 101.60, 1, 0, 0, 'Liquor', 'Tequila'], // Toast name is close: a suggestion
+  ['VODKA Missing Toast', 'BTL (1 L)', 33.80, 4, 0, 0, 'Liquor', 'Vodka'],         // archived in Toast, no recipe, 1 oz offered
+  ['RUM No Recipe', 'BTL (1 L)', 33.80, 2, 1, 0, 'Liquor', 'Rum'],                 // in Toast, no recipe (another location's recipe does not count)
+  ['SCOTCH Used Untracked', 'BTL (750 ML)', 50.80, 1, 2, 0, 'Liquor', 'Scotch'],   // Toast price under the guideline
+  ['TEQ Cazcanes Extra Anejo', 'BTL (750 ML)', 101.60, 1, 0, 0, 'Liquor', 'Tequila'], // in Toast under another name: needs updating
   ['SHERRY Cheap', 'BTL (1 L)', 1, 3, 0, 0, 'Liquor', 'Sherry'],                   // cost too low
   ['TEQ Weird Unit', 'BTL', 30, 1, 0, 0, 'Liquor', 'Tequila'],                     // unit with no size
   ['RED Sample Malbec', 'BTL (750 ML)', 15, 12, 0, 0, 'Wine', 'Argentina'],        // bottle 30% → $50; 5 oz glass 25% → $12
@@ -40,31 +40,27 @@ function inventoryCsv(over) {
 }
 
 const TOAST_HEAD = ['Item ID', 'GUID', 'Name', 'Number', 'Imported ID', 'Base Price', 'Created Date', 'Archived', 'Modifier', 'SKU', 'PLU'];
-/** [id, name, price, created, archived, modifier] */
+/** [id, name, price, created, archived, modifier]. A button counts when it is named exactly as the inventory item. */
 const TOAST = [
   ['1', 'TEQ Alpha Blanco', 12, '2/10/2025'],
-  ['2', 'TEQ Alpha Blanco 1oz', 6, '2/10/2025'],
-  ['3', 'Alpha Blanco 1oz', 8, '9/7/2023'],             // 2023 name: conflict with #2, naming, over by $2
-  ['4', 'TEQ Alpha Reposado', 20, '2/10/2025'],         // under: $24
-  ['5', 'TEQ Alpha Reposado 1oz', 12, '2/10/2025'],     // recipe deducts the blanco
+  ['2', 'TEQ Alpha Blanco 1oz', 6, '2/10/2025'],          // another size: not the item's own button
+  ['3', 'teq alpha  blanco', 10, '9/7/2023'],             // same name apart from case and spacing, older: #1's price is used
+  ['4', 'TEQ Alpha Reposado', 20, '2/10/2025'],           // under: $24
   ['6', 'TEQ Rail Blanco', 12, '2/10/2025'],
-  ['7', 'TEQ Rail Blanco 1oz', 6, '2/10/2025'],         // recipe deducts 2 oz
-  ['8', 'MEZCAL Grand Reserve 1oz', 200, '2/10/2025'],
+  ['8', 'MEZCAL Grand Reserve', 400, '2/10/2025'],
   ['9', 'BOUR Allocated 10yr', 40, '2/10/2025'],
   ['10', 'TEQ Set Anejo', 30, '2/10/2025'],
-  ['11', 'TEQ Set Anejo 1oz', 0, '2/10/2025'],          // no base price
-  ['12', 'TEQ Old Stock', 14, '2/10/2025'],
+  ['12', 'TEQ Old Stock', 14, '2/10/2025'],               // 86 list, sold through, still live
   ['13', 'RUM No Recipe', 12, '2/10/2025'],
-  ['14', 'SCOTCH Used Untracked', 22, '2/10/2025'],     // 2 oz at $2/oz → $12/oz → $24: under
-  ['15', 'BTL RED Sample Malbec', 50, '2/10/2025'],
-  ['16', 'GL Sample Malbec', 14, '2/10/2025'],          // over: $12
-  ['17', 'BTL Sample Lager', 7, '2/10/2025'],           // over: $6
+  ['14', 'SCOTCH Used Untracked', 22, '2/10/2025'],       // 2 oz at $2/oz → $12/oz → $24: under
+  ['15', 'RED Sample Malbec', 50, '2/10/2025'],           // bottle: on the guideline
+  ['16', 'GL Sample Malbec', 14, '2/10/2025'],
+  ['17', 'BEER Sample Lager', 7, '2/10/2025'],            // over: $6
   ['18', 'DRAFT Sample IPA', 8, '2/10/2025'],
-  ['19', 'TEQ Alpha Blanco DOUBLE', 24, '9/30/2024'],   // DOUBLE
-  ['20', 'Cazcanes Extra Anejo 2019 1oz', 30, '2/10/2025'], // close to TEQ Cazcanes Extra Anejo
-  ['21', 'TACO PLATE', 14, '2/10/2025'],                // food
-  ['22', 'TEQ Alpha Blanco 2oz', 12, '9/30/2024', 'Yes'],   // archived
-  ['23', 'ADD SHOT', 3, '9/30/2024', 'No', 'Yes']           // modifier
+  ['20', 'Cazcanes Extra Anejo 2019 1oz', 30, '2/10/2025'], // named another way: TEQ Cazcanes Extra Anejo needs updating
+  ['21', 'TACO PLATE', 14, '2/10/2025'],                  // food
+  ['22', 'VODKA Missing Toast', 12, '9/30/2024', 'Yes'],  // archived: does not count
+  ['23', 'ADD SHOT', 3, '9/30/2024', 'No', 'Yes']         // modifier
 ];
 function toastCsv(over) {
   return csv([TOAST_HEAD].concat((over || TOAST).map(r => [r[0], 'guid-' + r[0], r[1], 'n' + r[0], '', Number(r[2]).toFixed(2), r[3], r[4] || 'No', r[5] || 'No', '', ''])));
@@ -77,40 +73,36 @@ const MENU = [
   ['TEQ Alpha Blanco 1oz', 'MI TEQ Alpha Blanco 1oz', 'Liquor', 'Tequila'],
   ['Alpha Blanco 1oz', 'MI TEQ Alpha Blanco 1oz', 'Liquor', 'Tequila'],
   ['TEQ Alpha Reposado', 'MI TEQ Alpha Reposado 2oz', 'Liquor', 'Tequila'],
-  ['TEQ Alpha Reposado 1oz', 'MI TEQ Alpha Blanco 1oz', 'Liquor', 'Tequila'],
   ['TEQ Rail Blanco', 'MI TEQ Rail Blanco 2oz', 'Liquor', 'Tequila'],
-  ['TEQ Rail Blanco 1oz', 'MI TEQ Rail Blanco 2oz', 'Liquor', 'Tequila'],
   ['MEZCAL Grand Reserve 1oz', 'MI MEZCAL Grand Reserve 1oz', 'Liquor', 'Mezcal'],
   ['BOUR Allocated 10yr', 'MI BOUR Allocated 10yr 2oz', 'Liquor', 'Bourbon'],
   ['TEQ Set Anejo', 'MI TEQ Set Anejo 2oz', 'Liquor', 'Tequila'],
-  ['TEQ Set Anejo 1oz', 'MI TEQ Set Anejo 1oz', 'Liquor', 'Tequila'],
   ['TEQ Old Stock', 'MI TEQ Old Stock 2oz', 'Liquor', 'Tequila'],
   ['SCOTCH Used Untracked', 'MI SCOTCH Used Untracked 2oz', 'Liquor', 'Scotch'],
   ['BTL RED Sample Malbec', 'MI BTL RED Sample Malbec', 'Wine', 'Argentina'],
   ['GL Sample Malbec', 'MI GL RED Sample Malbec', 'Wine', 'Argentina'],
   ['BTL Sample Lager', 'MI BEER Sample Lager', 'Beer', 'Bottle or Can'],
   ['DRAFT Sample IPA', 'MI DRAFT Sample IPA 16oz', 'Beer', 'Draft'],
-  ['TEQ Alpha Blanco DOUBLE', 'MI TEQ Alpha Blanco 3oz', 'Liquor', 'Tequila'],
   ['GIN Do Not Use', 'MI GIN Do Not Use 2oz', 'Liquor', 'Gin'],
   ['TACO PLATE', '', '', '']
 ];
 function menuCsv(over, prefix) {
   prefix = prefix || 'Sample';
   const rows = (over || MENU).map((r, i) => ['id' + i, r[1] ? 'rid' + i : '', r[1] ? 'Yes' : 'No', prefix + ' - ' + r[0], 'Unknown', '0.0', r[1], r[2], r[3], '']);
-  rows.push(['x', '', 'No', 'Other - TEQ Alpha Blanco', 'Unknown', '0.0', '', '', '', '']);
+  rows.push(['x', 'rx', 'Yes', 'Other - RUM No Recipe', 'Unknown', '0.0', 'MI RUM No Recipe 2oz', 'Liquor', 'Rum', '']); // another location
   return '﻿' + csv([MENU_HEAD].concat(rows));
 }
 
 /** The workbook's tabs as values, the way SpreadsheetApp returns them. */
 function workbookSheets() {
   const G = [
-    ['Property', 'Sample'], ['Pour Size', 2], ['Cost Percentage', 0.17], ['Rail / Lower Range', 12],
-    ['Cost Percentage - High Value (> $25 oz)', 0.25], ['Cost Percentage - Allocated (sazerac)', 0.15],
-    ['BOUR Allocated 10yr', ''],
-    ['Cost Percentage - Set Price', ''], ['TEQ Set Anejo', 15], ['TEQ Old Stock', 7], ['Cocktail Upcharge', 3], ['Smoked Upcharge', 3],
-    ['Classic Cocktails', ''], ['Last Word', 18],
-    ['Unit Sizes - OZ', ''], ['BTL (1 L)', 33.8], ['BTL (750 ML)', 25.4],
-    ['Ignore List', ''], ['CORD Ingredient Only', '']
+  ['Property', 'Sample'], ['Pour Size', 2], ['Cost Percentage', 0.17], ['Rail / Lower Range', 12],
+  ['Cost Percentage - High Value (> $25 oz)', 0.25], ['Cost Percentage - Allocated (sazerac)', 0.15],
+  ['BOUR Allocated 10yr', ''],
+  ['Cost Percentage - Set Price', ''], ['TEQ Set Anejo', 15], ['TEQ Old Stock', 7], ['Cocktail Upcharge', 3], ['Smoked Upcharge', 3],
+  ['Classic Cocktails', ''], ['Last Word', 18],
+  ['Unit Sizes - OZ', ''], ['BTL (1 L)', 33.8], ['BTL (750 ML)', 25.4],
+  ['Ignore List', ''], ['CORD Ingredient Only', '']
   ];
   const Deletes = [['86 list', '', '', '', 'DNU'], ['TEQ Old Stock', '', '', '', 'GIN Do Not Use']];
   const Audit = [['1oz', '3oz', 'Category 1', 'Category 2', 'Category 3', 'Item'],

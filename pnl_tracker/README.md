@@ -58,9 +58,11 @@ embeddable in Google Sites.
 9. Adding the menu audit: add `MenuAudit.gs`, `MenuAuditApi.gs` and the
    HTML files `MenuAuditView` and `MenuAuditScript`, replace `Code.gs`,
    `Store.gs` and `Index`, then run **`setup()`** once more. It adds the
-   *Bev Items*, *Bev Toast*, *Bev Menu Items*, *Bev Guidelines*,
-   *Bev Parts*, *Bev Changes*, *Bev Requests* and *Bev Matches* tabs and
-   changes nothing else.
+   *Bev Audit*, *Bev Guidelines* and *Bev Requests* tabs and changes
+   nothing else. A workbook set up with the first version of the menu
+   audit also has *Bev Items*, *Bev Toast*, *Bev Menu Items*, *Bev Parts*,
+   *Bev Changes* and *Bev Matches*: nothing reads them any more, so delete
+   them and upload each property's three exports again.
 
 Properties register themselves the first time an upload contains them
 (code and name come from R365, e.g. `ARG1M - Bygone`). Rename or hide them
@@ -112,8 +114,8 @@ app rewrites them.
 | `Uploads` | Who uploaded what and when. |
 | `Inventory Checks`, `Inventory Flags` | The inventory check: one row per count, plus the items the rules picked (section 6). |
 | `Labor Weeks`, `Labor Jobs`, `Labor Items` | The labor review: per property and week, the totals, one row per job code, and the people the week report names (section 7). |
-| `Bev Items`, `Bev Toast`, `Bev Menu Items`, `Bev Guidelines` | The menu audit's data set: the latest version of each part, per property (section 9). |
-| `Bev Parts`, `Bev Changes`, `Bev Requests`, `Bev Matches` | The menu audit's upload log, change call-outs, new product requests and confirmed name matches. |
+| `Bev Audit` | The menu audit: one row per beverage item in each property's latest R365 inventory, with Recipe Linked, Toast and Toast Price (section 9). |
+| `Bev Guidelines`, `Bev Requests` | The menu audit's pricing guidelines and new product requests. |
 | `_Config` (hidden) | Viewers, properties, flag rule, inventory reviewers, labor locations and job code groups. |
 
 ### Budget mapping
@@ -504,54 +506,58 @@ keeps each property's data, runs the report and sends each operator the
 list of changes to make. The full design, with the pricing rule and every
 check, is in [`MENU_AUDIT_PLAN.md`](MENU_AUDIT_PLAN.md).
 
-### The data set
+### The list
 
-Each property has one data set of four parts. Any part can be uploaded at
-any time, alone or with the others, in **Menu audit → Data**:
+Each property has one list: the beverage items (Item Category 1 Liquor,
+Wine or Beer) in its latest R365 inventory export. The inventory is the
+source of truth, and each item carries two flags:
 
-| Part | Upload |
+| Column | Values |
 |---|---|
-| Inventory items | R365 *Variance Details* (.csv) |
-| Toast items | Toast *Menu Item Export* (.csv). Toast keeps every item ever made, so archived items and modifiers are dropped as the file is read. |
-| R365 menu items | R365 *Menu Items* (.csv), all locations or one; other locations' rows are dropped |
+| Recipe linked | **Yes**: an R365 menu item deducts it through its recipe. **No**: it needs to be linked. |
+| Toast | **OK**: a live Toast button is named exactly as the item (case and spacing aside), and its price is recorded. **Needs update**: there is no such button: it is missing, or named some other way. |
+
+Upload in **Menu audit → Data**, one file or several at once:
+
+| Upload | What it does |
+|---|---|
+| R365 *Variance Details* (.csv) | Replaces the list. Items still stocked keep their flags; new items start at No and Needs update. Saved first when several files are chosen. |
+| Toast *Menu Item Export* (.csv) | Sets Toast and Toast Price on every item. Archived items and modifiers do not count. The file is not kept. |
+| R365 *Menu Items* (.csv) | Sets Recipe linked on every item: Yes when an assigned recipe is named "MI " + the item (then the size; wine recipes may put BTL or GL after "MI "). Other locations' rows do not count. The file is not kept. |
 | Guidelines | Imported from the property's *Liquor Cost Guidelines* workbook (.xlsx or its Google Sheet), then edited in **Guidelines** |
 
-Each file is recognised by its columns. Before saving, the preview lists
-what changed since the version on file: new and removed products, cost
-changes of 10% or more (with the guideline price before and after), new,
-renamed, re-priced and archived Toast items, and new or re-mapped recipes.
-**Save** replaces that part and records the changes in **Changes**; the
-report shows the latest ones under *Since the last update*.
+The preview says how many items each file would set either way, and names
+them. A flag can also be changed by hand in **Items**, for something fixed
+before the next upload; the next upload of that file sets it again.
 
 ### Report
 
-Uses the latest version of each part and warns when one is missing or much
-older than the others. Each check is a section with who fixes it, grouped by
+Uses the list and warns when an export is missing, or when the Toast or
+recipe export is older than the inventory (items new since then still show
+as needing it). Each check is a section with who fixes it, grouped by
 category:
 
-1. Conflicting Toast entries for the same pour
-2. Prices off the guideline (by $1 or more; liquor, wine and beer)
-3. In inventory, not in Toast
-4. In inventory, no recipe
-5. Live in Toast, no recipe
-6. Mapped to the wrong recipe
-7. Used, but nothing sold deducted it
-8. Cost or unit problems in R365
-9. Property lists out of date (86 list, do not use, set prices)
-10. Naming and price clean-up in Toast
-11. New product requests and how far each has got
-12. Close names to confirm
+1. Needs updating in Toast
+2. Needs a recipe link
+3. Toast price off the guideline (by $1 or more; the standard pour for
+   liquor, the bottle for wine, each or draft for beer)
+4. Cost or unit problems in R365
+5. Property lists out of date (86 list, do not use, set prices)
+6. New product requests and how far each has got
 
-Rows in sections 2, 3, 5 and 6 have a tick box: untick a row to leave it out
-of the files. The files are:
+Items on the ignore, 86 and do-not-use lists are left out of sections 1
+and 2. Rows in sections 1 to 3 have a tick box: untick a row to leave it
+out of the files. The files are:
 
 - **Toast changes**: the operator's list, grouped by category (price
-  changes, items to archive, names to fix, items to add). Toast prices are
+  changes, items to archive, buttons to add or rename). Toast prices are
   changed by hand, so this is what goes to the operator.
 - **Toast new items**: Toast's batch import format, one file per pour size,
-  for items not in Toast yet. It does not change existing prices.
-- **R365 menu items**: the menu item import (Name, Recipe, Category 1–3),
-  sent to the procurement office for the central database.
+  for liquor on hand that needs a Toast button. It does not change existing
+  prices.
+- **R365 menu items**: the menu item import (Name, Recipe, Category 1–3)
+  for liquor that needs a recipe link, sent to the procurement office for
+  the central database.
 
 Every section can be copied as text, and the page printed or saved as a PDF.
 
@@ -565,8 +571,8 @@ property's own.
 
 ### Access
 
-Admins and inventory reviewers upload, edit the guidelines and requests,
-and confirm name matches. Viewers read everything.
+Admins and inventory reviewers upload, change flags by hand, and edit the
+guidelines and requests. Viewers read everything.
 
 ## 10. Code layout
 
@@ -590,8 +596,8 @@ and confirm name matches. Viewers read everything.
 | `UploadView.html`, `UploadScript.html`, `SettingsView.html` | Upload & settings, and the Settings dialog | — |
 | `InventoryView.html`, `InventoryScript.html` | The Inventory tab | — |
 | `LaborView.html`, `LaborScript.html` | The Labor tab | — |
-| `MenuAudit.gs` | Menu audit: reads each part, compares uploads, matches names, prices, runs the checks, builds the files | No |
-| `MenuAuditApi.gs` | Menu audit endpoints: uploads, guidelines, requests, matches, report, change log | Yes |
+| `MenuAudit.gs` | Menu audit: reads each export, sets the item flags, prices, runs the checks, builds the files | No |
+| `MenuAuditApi.gs` | Menu audit endpoints: uploads, flags by hand, guidelines, requests, report | Yes |
 | `MenuAuditView.html`, `MenuAuditScript.html` | The Menu audit tab | — |
 | `QuestionsScript.html` | Questions for the property: tick boxes, overview and copied text, shared by four pages | — |
 
