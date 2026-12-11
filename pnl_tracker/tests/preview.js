@@ -9,7 +9,7 @@
  *
  *   --vue   inline a local copy of Vue instead of the CDN link (offline use)
  *   --user  the signed-in account (default: the seeded global admin)
- *   --pnl   seed a made-up October 2026 P&L month for TST1 (for days on hand)
+ *   --pnl   seed made-up P&L months: October 2026 for TST1 (for days on hand) and two years for Trends
  *   --prop  add a property, CODE:Name (repeat for more), e.g. to upload real exports
  * Data lives only in the page: a reload starts empty.
  */
@@ -24,7 +24,7 @@ const opt = name => { const i = args.indexOf(name); return i === -1 ? null : arg
 const extraProps = args.reduce((list, a, i) => (a === '--prop' ? list.concat([args[i + 1]]) : list), [])
   .map(s => ({ code: s.split(':')[0], name: s.split(':').slice(1).join(':') || s.split(':')[0], active: true }));
 
-const GS = ['Parse.gs', 'Budget.gs', 'Analysis.gs', 'Store.gs', 'Review.gs', 'InventoryRules.gs', 'InventoryCheck.gs', 'Labor.gs', 'Code.gs', 'Import.gs', 'InventoryApi.gs', 'LaborApi.gs', 'MenuAudit.gs', 'MenuAuditApi.gs'];
+const GS = require('./harness').APP_FILES;
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const noScriptEnd = s => s.replace(/<\/script/gi, '<\\/script');
 
@@ -54,7 +54,26 @@ ${backendSrc}
     ['2026-10', 'TST1', '5002', 'Food Cost', '5000', 'group', 62000, '', 'settled', '2026-11-20', 'seed'],
     ['2026-10', 'TST1', '5185', 'Beer Wine & Liquor Cost', '5000', 'group', 78000, '', 'settled', '2026-11-20', 'seed'],
     ['2026-10', 'TST1', '5190', 'NA Beverage Cost', '5000', 'group', 4100, '', 'settled', '2026-11-20', 'seed'],
-    ['2026-10', 'TST1', 'OPERATING_INCOME', 'Operating income', '8000', 'computed', 90000, '', 'settled', '2026-11-20', 'seed']]);` : ''}
+    ['2026-10', 'TST1', 'OPERATING_INCOME', 'Operating income', '8000', 'computed', 90000, '', 'settled', '2026-11-20', 'seed']]);
+  // Made-up months for Trends: TST1 from Nov 2024, TST2 from Jun 2025, and November 2026 month to date.
+  const more = [];
+  for (let i = 1; i <= 24; i++) {
+    const period = i === 1 ? null : b.periodAdd_('2026-11', -i);
+    if (!period) continue;
+    [['TST1', 1], ['TST2', 0.7]].forEach(function (x) {
+      if (x[0] === 'TST2' && period < '2025-06') return;
+      const sales = Math.round(x[1] * (520000 + 60000 * Math.sin(i / 2) + 2500 * (24 - i)));
+      [['NET_SALES', 'Net sales', '4000', 1], ['4100', 'Gross sales', '4000', 1.08], ['4560', 'Comps', '4000', -0.03],
+       ['TOTAL_5000', 'Cost of sales', '5000', 0.27 + 0.01 * Math.cos(i)], ['TOTAL_6000', 'Labor', '6000', 0.31 - 0.005 * Math.sin(i)],
+       ['OPERATING_INCOME', 'Operating income', '8000', 0.12 + 0.02 * Math.sin(i / 3)]].forEach(function (l) {
+        more.push([period, x[0], l[0], l[1], l[2], 'computed', Math.round(sales * l[3]), '', 'settled', '2026-11-20', 'seed']);
+      });
+    });
+  }
+  [['NET_SALES', 200000], ['4100', 216000], ['4560', -6000], ['TOTAL_5000', 56000], ['TOTAL_6000', 64000], ['OPERATING_INCOME', 22000]]
+    .forEach(function (l) { more.push(['2026-11', 'TST1', l[0], l[0], '', 'computed', l[1], '', 'mtd', '2026-11-10', 'seed']); });
+  b.appendDataRows_(ss, 'actuals', more);
+  b.refreshFacts_(ss);` : ''}
   window.__setUser(admin);
 })();
 // google.script.run / google.script.url, answering asynchronously like the real thing.

@@ -254,8 +254,7 @@ of each view growing with every month of history.
 
 ### Done so far
 
-Items 1–4 and 6 are in the code, and Bev Requests is removed (part of
-item 8). The first call after the update moves the data over
+Items 1–7 are in the code, and Bev Requests is removed (part of item 8). The first call after the update moves the data over
 (`migrateData_`, in Code.gs). Some details changed from the table above:
 
 | # | As built | Why it differs |
@@ -264,7 +263,9 @@ item 8). The first call after the update moves the data over
 | 2 | As planned. Months saved before get their sub-lines from Detail during the move. | |
 | 3 | `_Config` is read once per call. The inventory report, settings, bootstrap, trends, portfolio and upload previews read no Detail. | Settings and the inventory report still read all of Actuals. With the cache this costs little, so per-property reads of Actuals were left out. |
 | 4 | The sheet rows are cached rather than the parsed store: Actuals, Budget and Tags whole, and Detail per property. Each tab has its own version in Script Properties, and the row count is part of the cache key. `clearDataCache()` resets it after an edit by hand. | Caching rows per tab means one write clears only that tab. A separate version per tab means two writes at the same moment cannot undo each other. |
-| 6 | Labor Items are read by week: the week report reads that week's block, then picks the property. Replacing a week re-sorts the tab by week, then property. No retention window yet. | New weeks are added at the end, so a week is already one block. Sorting by property would mean rewriting the tab on every upload. |
+| 5 | *Monthly Facts*: one row per property-month, 100 columns (the stage and days; actual and budget for 33 P&L keys; 12 labor, 10 inventory and 5 menu audit fields). It is rebuilt in full after every change that touches it, rather than one month at a time. A menu audit change updates only the current month's snapshot, and past snapshots are carried through each rebuild. Trends read nothing else. | A full rebuild takes milliseconds and cannot leave a month stale. The menu audit keeps only today's state, so its past months can only come from the snapshots. |
+| 6 | Labor Items are read by week: the week report reads that week's block, then picks the property. Replacing a week re-sorts the tab by week, then property. **Retention:** Labor Items are kept only for the current week, every week ahead, and each property's latest past week. Labor Weeks and Labor Jobs (sales, hours and pay by job code, so FOH and BOH) are kept for every week. An older week's report shows the totals, groups, job codes and overtime from the job codes, without the people. | New weeks are added at the end, so a week is already one block. The people-level analysis is only acted on for the week just finished and the weeks ahead; the long-term record is Labor Weeks and Labor Jobs, and Monthly Facts. |
+| 7 | Discounts and comps % of gross sales, and about 40 other lines (section 6). In a month to date, dollar lines are projected to a full month from the daily sales budget (or the days of data) and marked as projected; percentages are not projected. *Same store* for All properties. Last year for All properties is shown only where every property in the point had last year. | Projecting keeps the month on the chart and comparable; the tooltip and table still give the figure so far. |
 
 Measured on the export (run locally; no figures leave the machine):
 
@@ -279,6 +280,15 @@ Measured on the export (run locally; no figures leave the machine):
 Every view was compared with the old reads on the real data: the
 portfolio for the last six months (month, quarter and year), 64 period
 reports, trends, and every budget review. All came out the same.
+
+Monthly Facts on the export: 372 rows (252 with actuals, 120 budget only)
+for 11 properties, 37,200 cells, built in about 25 ms. Seven trend lines for
+every property over 24 months (1,848 points) were compared with the old
+trend code: actual, budget and last year all match. December 2026 is month
+to date in all ten properties with 7 days of data; projected, portfolio net
+sales comes to 95% of December 2025. The export has no Labor Weeks, Labor
+Jobs or Inventory Checks rows yet, so those fields fill in as weeks and
+counts are uploaded.
 
 The menu audit now stamps each item with the time an inventory upload
 first added it (the Added column of Bev Audit). The report has a **New

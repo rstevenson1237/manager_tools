@@ -9,7 +9,7 @@
  */
 const assert = require('assert');
 const h = require('./harness');
-const g = h.loadGs(['Parse.gs', 'Budget.gs', 'Analysis.gs', 'Store.gs', 'Review.gs']);
+const g = h.loadGs(['Parse.gs', 'Budget.gs', 'Analysis.gs', 'Store.gs', 'Review.gs', 'Labor.gs', 'Facts.gs']);
 
 let passed = 0;
 function test(name, fn) {
@@ -437,14 +437,6 @@ test('portfolio ranks properties by operating income %', () => {
   near(p.totals.oi, 320600 + 265600, 1);
 });
 
-test('trends return 24 months with budget and last year', () => {
-  const t = g.buildTrend_(sampleStore(), 'TST1', 'OI_PCT', '2026-10', 24);
-  assert.strictEqual(t.points.length, 24);
-  assert.strictEqual(t.points[23].period, '2026-10');
-  assert.ok(t.points[23].budget != null && t.points[23].ly != null);
-  assert.strictEqual(t.points[0].actual, null, 'Nov 2024 not on file');
-});
-
 test('quarter report adds up the months on file against budget and last year', () => {
   const s = sampleStore();
   const m = g.buildPeriodReport_(s, 'TST1', '2026-08');
@@ -667,6 +659,100 @@ test('Detail is sorted by property, then month; Labor Items by week, then proper
   same(items.sort(g.byWeekThenProperty_), [['2026-11-02', 'TST1'], ['2026-11-02', 'TST2'], ['2026-11-09', 'TST1']]);
 });
 
+/* ------------------------------------------------------------ monthly facts and trends */
+console.log('Monthly facts and trends');
+
+const facts = (store, more) => g.buildFacts_(Object.assign({ store: store }, more || {}));
+const factAt = (fs, prop, period) => fs.filter(f => f.property === prop && f.period === period)[0];
+const trend = (fs, key, opts, prop) => g.buildFactTrend_(fs, ['TST1', 'TST2'], prop || 'TST1', key, '2026-10', 24, opts);
+
+test('a fact per property-month: P&L actual and budget, days, stage', () => {
+  const fs = facts(sampleStore());
+  const oct = factAt(fs, 'TST1', '2026-10');
+  same([oct.stage, oct.days, oct.dataDays, oct.mtdShare, oct['a.OPERATING_INCOME'], oct['b.NET_SALES']], ['preliminary', 31, 31, 1, 320600, 600000]);
+  same(factAt(fs, 'TST1', '2026-12').stage, '', 'a budget month with no actuals yet');
+  same(fs.map(g.factRow_).map(g.factFromRow_).map(g.factRow_), fs.map(g.factRow_), 'round trip through the sheet');
+});
+
+test('trends from the facts: 24 months, budget and last year', () => {
+  const t = trend(facts(sampleStore()), 'OI_PCT');
+  same([t.points.length, t.points[23].period, t.unit], [24, '2026-10', 'pct']);
+  assert.ok(t.points[23].budget != null && t.points[23].ly != null);
+  same(t.points[0].actual, null, 'Nov 2024 not on file');
+  near(t.points[23].actual, 320600 / 640000 * 100, 0.001);
+});
+
+test('discounts and comps, cost of sales % of its own sales, sales mix', () => {
+  const fs = facts(sampleStore());
+  const last = key => trend(fs, key).points[23];
+  near(last('COMPS_PCT').actual, 20000 / 660000 * 100, 0.001);
+  near(last('FOOD_COST_PCT').actual, 110000 / 400000 * 100, 0.001);
+  near(last('BEV_COST_PCT').actual, 58000 / 240000 * 100, 0.001);
+  near(last('LIQUOR_COST_PCT').actual, 30000 / 150000 * 100, 0.001);
+  near(last('BEV_MIX_PCT').actual, 240000 / 640000 * 100, 0.001);
+  near(last('FOOD_COST_PCT').budget, 110000 / 420000 * 100, 0.001, 'budget from the GL rows');
+});
+
+test('month to date: dollar lines are projected to the full month, ratios are not', () => {
+  const fs = facts(sampleStore(undefined, '2026-10-15'));
+  const oct = factAt(fs, 'TST1', '2026-10');
+  same([oct.stage, oct.dataDays], ['mtd', 15]);
+  assert.ok(oct.mtdShare > 0 && oct.mtdShare < 1, String(oct.mtdShare));
+  const ns = trend(fs, 'NET_SALES').points[23];
+  same([ns.projected, ns.raw], [true, 640000]);
+  near(ns.actual, 640000 / oct.mtdShare, 0.01);
+  const oi = trend(fs, 'OI_PCT').points[23];
+  same(oi.projected, false);
+  near(oi.actual, 320600 / 640000 * 100, 0.001);
+});
+
+test('same store: only properties with the same month last year', () => {
+  const s = sampleStore();
+  const r = g.parsedToRows_(parse(sideBySide('10/31/2026', [['TST2 - Harbor House', amounts(1)]])), '2026-11-20', 'x', 15);
+  const both = g.rowsToStore_({ actuals: r.actuals }, [], {});
+  s.actuals.TST2 = both.actuals.TST2;
+  const fs = facts(s);
+  const all = trend(fs, 'NET_SALES', {}, 'ALL').points[23], ss = trend(fs, 'NET_SALES', { sameStore: true }, 'ALL').points[23];
+  same([all.properties, all.actual, ss.properties, ss.actual], [2, 1280000, 1, 640000]);
+  assert.ok(ss.ly != null && all.ly == null, 'last year only where the same properties have it');
+});
+
+test('labor: weeks split across months by day; hourly FOH and BOH from the job code groups', () => {
+  const week = { week: '2026-09-28', property: 'TST1', stage: 'actual', sales: { net: 7000 } };
+  const z = { a: 0, s: 0, o: 0, ot: 0, aa: 0, sa: 0, oa: 0 };
+  const jobs = [
+    { week: '2026-09-28', property: 'TST1', job: 'Server', totals: Object.assign({}, z, { a: 70, s: 63, aa: 700 }), extra: { otPremium: 0, addedHrs: 7 } },
+    { week: '2026-09-28', property: 'TST1', job: 'Line Cook', totals: Object.assign({}, z, { a: 35, s: 35, ot: 7, aa: 525 }), extra: { otPremium: 70, addedHrs: 0 } },
+    { week: '2026-09-28', property: 'TST1', job: 'Chef', totals: Object.assign({}, z, { s: 50 }) }];
+  const groupOf = g.laborGroupFn_({ server: 'FOH', 'line cook': 'BOH', chef: 'MGMT' });
+  const fs = facts(null, { laborWeeks: [week, Object.assign({}, week, { week: '2026-10-05', stage: 'schedule' })], laborJobs: jobs, groupOf: groupOf });
+  const sep = factAt(fs, 'TST1', '2026-09'), oct = factAt(fs, 'TST1', '2026-10');
+  same([sep.labDays, sep.labSales, sep.labFohHrs, sep.labBohHrs, sep.labMgmtHrs], [3, 3000, 30, 15, 21.43]);
+  same([oct.labDays, oct.labSales, oct.labHrs, oct.labOtPremium], [4, 4000, 60, 40], 'a schedule week is not counted');
+  const t = g.buildFactTrend_(fs, ['TST1'], 'TST1', 'LAB_SALES_PER_HR', '2026-10', 2);
+  same(t.points.map(p => Math.round(p.actual * 100) / 100), [66.67, 66.67]);
+  near(g.buildFactTrend_(fs, ['TST1'], 'TST1', 'LAB_OT_WEEK', '2026-10', 1).points[0].actual, 70, 0.01);
+  same(g.buildFactTrend_(fs, ['TST1'], 'TST1', 'LAB_HOURLY_PCT', '2026-10', 1).points[0].budget, null, 'no budget for labor trends');
+});
+
+test('inventory: counts added up by P&L line, days on hand against the month\'s cost', () => {
+  const check = (label, food, wine) => ({ property: 'TST1', period: '2026-10', label: label, current: food + wine, priceEffect: 100, qtyEffect: -50,
+    summary: { pnl: { '5002': [food, 0], '5500': [wine, 0] }, wentToZero: { items: 1, value: 20 } } });
+  const fs = facts(sampleStore(), { invChecks: [check('Kitchen', 10000, 0), check('Bar', 500, 4000)] });
+  const oct = factAt(fs, 'TST1', '2026-10');
+  same([oct.invCounts, oct.invTotal, oct.invFood, oct.invWine, oct.invPriceEffect, oct.invWentToZero], [2, 14500, 10500, 4000, 200, 40]);
+  near(trend(fs, 'INV_DAYS_FOOD').points[23].actual, 10500 / (110000 / 31), 0.001);
+  same(trend(fs, 'INV_DAYS_FOOD').points[22].actual, null, 'no count in September');
+});
+
+test('menu audit snapshots are kept when the facts are rebuilt', () => {
+  const snap = { items: 40, linked: 30, toast: 20, priceOff: 5, at: '2026-10-20T10:00:00Z' };
+  const first = facts(sampleStore(), { menu: { 'TST1|2026-10': snap } });
+  const again = facts(sampleStore(), { previous: first });
+  same([factAt(again, 'TST1', '2026-10').menuLinked, factAt(again, 'TST1', '2026-10').menuAt], [30, snap.at]);
+  near(trend(again, 'MENU_LINKED_PCT').points[23].actual, 75, 0.001);
+});
+
 /* ------------------------------------------------- reading through the endpoints */
 console.log('Storage: endpoints (against the Apps Script stand-in)');
 const fs = require('fs'), path = require('path'), vm = require('vm');
@@ -675,8 +761,7 @@ const mock = require('./gas_mock');
 function app() {
   const ctx = vm.createContext({ console: console, Math: Math, JSON: JSON, Date: Date });
   mock.installGasMock(ctx, { user: 'robert.stevenson@atlasrestaurantgroup.com' });
-  ['Parse.gs', 'Budget.gs', 'Analysis.gs', 'Store.gs', 'Review.gs', 'InventoryRules.gs', 'InventoryCheck.gs', 'Labor.gs', 'Code.gs', 'Import.gs',
-    'InventoryApi.gs', 'LaborApi.gs'].forEach(f => vm.runInContext(fs.readFileSync(path.join(h.ROOT, f), 'utf8'), ctx, { filename: f }));
+  h.APP_FILES.forEach(f => vm.runInContext(fs.readFileSync(path.join(h.ROOT, f), 'utf8'), ctx, { filename: f }));
   ctx.setup();
   return ctx;
 }
@@ -689,6 +774,7 @@ test('a second call reads the P&L from the cache; a change is read again from th
   const a = app();
   a.commitPnlUpload(twoProps(), 'pnl.csv', '2026-11-20');
   newCall(a);
+  Object.keys(a.__cache).forEach(k => delete a.__cache[k]);   // the upload's own reads filled it
   const first = reads(a, () => a.getPortfolio('2026-10', 'month'));
   newCall(a);
   const second = reads(a, () => a.getPortfolio('2026-10', 'month'));
@@ -732,17 +818,19 @@ test('data saved by an older version moves to the current layout on first use', 
   a.writeDataRows_(ss, 'actuals', r.actuals.filter(x => x[5] !== 'sub'));
   a.writeDataRows_(ss, 'detail', r.detail.slice().reverse());
   const blank = new Array(5).fill('');
-  a.writeDataRows_(ss, 'laborItems', [['2026-11-09', 'TST1', 'summary'].concat(blank, ['', '', '']), ['2026-11-02', 'TST1', 'summary'].concat(blank, ['', '', ''])]);
+  const item = (week, prop) => [week, prop, 'summary'].concat(blank, ['', '', '']);
+  a.writeDataRows_(ss, 'laborItems', [item('2099-01-05', 'TST1'), item('2026-11-09', 'TST1'), item('2026-11-02', 'TST1'), item('2026-10-26', 'TST2')]);
   ss.getSheetByName('Detail').getRange(1, 7).setValue('');               // a heading lost
   const before = g.rowsToStore_({ budget: legacy, actuals: r.actuals.filter(x => x[5] !== 'sub'), detail: r.detail }, [], {});
   a.PropertiesService.getScriptProperties().setProperty('PNL_DATA_LAYOUT', '1');
   newCall(a);
   const ss2 = a.dataSpreadsheet_();
-  same(a.PropertiesService.getScriptProperties().getProperty('PNL_DATA_LAYOUT'), '2');
+  same(a.PropertiesService.getScriptProperties().getProperty('PNL_DATA_LAYOUT'), '3');
   const budget = a.readDataRows_(ss2, 'budget');
   same([budget.some(x => x[2] === 'daily'), budget.filter(x => x[2] === 'days').length, budget.filter(x => x[2] === 'glzero').length], [false, 2, 1]);
   assert.ok(a.isSorted_(a.readDataRows_(ss2, 'detail'), a.byPropertyThenPeriod_));
-  same(a.readDataRows_(ss2, 'laborItems').map(x => x[0]), ['2026-11-02', '2026-11-09']);
+  same(a.readDataRows_(ss2, 'laborItems').map(x => x[0] + ' ' + x[1]), ['2026-10-26 TST2', '2026-11-09 TST1', '2099-01-05 TST1'],
+    'each property keeps its latest past week and the weeks ahead');
   same(ss2.getSheetByName('Detail').getRange(1, 7).getValue(), 'Upload ID');
   const after = a.loadStore_(ss2);
   same(after.actuals, before.actuals, 'sub-lines now in Actuals');
@@ -751,6 +839,24 @@ test('data saved by an older version moves to the current layout on first use', 
   const rows = a.readDataRows_(ss2, 'actuals').length;
   a.migrateData_(ss2);
   same(a.readDataRows_(ss2, 'actuals').length, rows, 'running it again changes nothing');
+});
+
+test('Monthly Facts are rebuilt by uploads, and Trends read nothing else', () => {
+  const a = app();
+  a.commitPnlUpload(twoProps(), 'pnl.csv', '2026-11-20');
+  const ss = a.dataSpreadsheet_();
+  same(a.readDataRows_(ss, 'facts').map(r => r[0] + ' ' + r[1]), ['TST1 2026-10', 'TST2 2026-10']);
+  newCall(a);
+  const before = a.__stats.reads;
+  vm.runInContext('readDataRows_ = (function (orig) { return function (ss, key) { __trendReads.push(key); return orig(ss, key); }; })(readDataRows_);', Object.assign(a, { __trendReads: [] }));
+  const t = a.getTrends('ALL', ['NET_SALES', 'COMPS_PCT'], '2026-10', 12, { sameStore: false });
+  same(a.__trendReads, ['facts']);
+  same([t[0].points[11].actual, t[0].points[11].properties], [640000 + 768000, 2]);
+  assert.ok(a.__stats.reads >= before);
+  newCall(a);
+  a.removeMonth('TST2', '2026-10');
+  same(a.readDataRows_(ss, 'facts').map(r => r[0]), ['TST1']);
+  assert.ok(a.getBootstrap().trendDefs.some(d => d.key === 'FOOD_COST_PCT' && d.unit === 'pct'));
 });
 
 test('the settings are read once per call', () => {

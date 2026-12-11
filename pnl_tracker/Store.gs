@@ -6,7 +6,8 @@
  *
  * SHEETS (one data workbook for the whole portfolio)
  *   Actuals  category lines and subtotals: one row per month × property × line.
- *            This is the month-to-month history trends and the dashboard use.
+ *            The month-to-month history the portfolio and dashboard use;
+ *            Monthly Facts are built from it for trends.
  *            The sales and beverage cost sub-lines (COS_SUB_LINES) are kept
  *            here too, as kind 'sub', so no view needs Detail to show them.
  *   Detail   sub-accounts from detailed uploads, one row per month × property
@@ -39,6 +40,8 @@
  *   Labor Items   what a week report names, and nothing else: the people off
  *            the schedule, on overtime, scheduled over 40 hours, the managers'
  *            schedule, and one summary row. About 60 rows a property-week.
+ *            Kept only for the current and future weeks and each property's
+ *            latest past week (laborItemWeeksToKeep_ in Labor.gs).
  *   Bev Audit     the beverage menu audit (MenuAudit.gs): one row per
  *            beverage item in each property's latest R365 inventory, with
  *            Recipe Linked (Yes / No), Toast (OK / Needs update), the name
@@ -46,8 +49,30 @@
  *            in an inventory upload. The Toast and R365 menu item exports only
  *            set these flags; they are not kept.
  *   Bev Guidelines  pricing guidelines per property.
+ *   Monthly Facts  one row per property-month, joining the P&L (actual and
+ *            budget), labor (weeks split across months by day), the
+ *            inventory checks and a snapshot of the menu audit. Rebuilt by
+ *            every upload (Facts.gs). Trends read only this.
  *   _Config  settings (viewers, properties, flag rule, inventory, labor).
  ******************************************************************************/
+
+/** P&L lines kept in Monthly Facts, actual and budget. */
+const FACT_PNL_KEYS = ['NET_SALES', '4100', '4560', '4110', '4210', '4310', '4410', '4510', '4520',
+  '5002', '5190', '5185', '5300', '5400', '5500', '5520', 'TOTAL_5000',
+  '6110', '6201', '6209', '6275', 'TOTAL_6000',
+  '7005', '7202', '7300', '7400', '7500', '7590', '9100', 'TOTAL_7000', '8100', 'TOTAL_8000', 'OPERATING_INCOME'];
+/** Monthly Facts columns after Property and Period: [field, heading]. */
+const FACT_FIELDS = [['stage', 'Stage'], ['asOf', 'Data Through'], ['days', 'Days'], ['dataDays', 'Days With Data'], ['mtdShare', 'Budget Share To Date']]
+  .concat(FACT_PNL_KEYS.map(function (k) { return ['a.' + k, k]; }))
+  .concat(FACT_PNL_KEYS.map(function (k) { return ['b.' + k, 'Budget ' + k]; }))
+  .concat([['labDays', 'Labor Days'], ['labSales', 'Labor Net Sales'], ['labHrs', 'Hourly Hrs'], ['labSchHrs', 'Hourly Sched Hrs'],
+    ['labOtHrs', 'OT Hrs'], ['labOtPremium', 'OT Premium'], ['labAddedHrs', 'Added Hrs'], ['labFohHrs', 'FOH Hrs'], ['labBohHrs', 'BOH Hrs'],
+    ['labMgmtHrs', 'Mgmt Sched Hrs'], ['labFohPay', 'FOH Pay'], ['labBohPay', 'BOH Pay'],
+    ['invCounts', 'Inventory Counts'], ['invTotal', 'Inventory'], ['invFood', 'Inventory Food'], ['invLiquor', 'Inventory Liquor'],
+    ['invBeer', 'Inventory Beer'], ['invWine', 'Inventory Wine'], ['invNa', 'Inventory NA Bev'], ['invPriceEffect', 'Inventory Price Effect'],
+    ['invQtyEffect', 'Inventory Qty Effect'], ['invWentToZero', 'Inventory Went To Zero'],
+    ['menuItems', 'Menu Items'], ['menuLinked', 'Menu Recipe Linked'], ['menuToast', 'Menu In Toast'], ['menuPriceOff', 'Menu Prices Off'],
+    ['menuAt', 'Menu Snapshot At']]);
 
 const SHEETS = {
   actuals: { name: 'Actuals', headers: ['Period', 'Property', 'Key', 'Name', 'Section', 'Kind', 'Amount', 'Pct',
@@ -73,7 +98,8 @@ const SHEETS = {
     'Hours', 'Amount', 'Detail'] },
   bevAudit: { name: 'Bev Audit', headers: ['Property', 'Item', 'UofM', 'Cost', 'Qty', 'Category 1', 'Category 2', 'Category 3',
     'Recipe Linked', 'Toast', 'Toast Button', 'Toast Price', 'Added'] },
-  bevGuide: { name: 'Bev Guidelines', headers: ['Property', 'Kind', 'Name', 'Value'] }
+  bevGuide: { name: 'Bev Guidelines', headers: ['Property', 'Kind', 'Name', 'Value'] },
+  facts: { name: 'Monthly Facts', headers: ['Property', 'Period'].concat(FACT_FIELDS.map(function (f) { return f[1]; })) }
 };
 
 /** Key used in Tags for the manager's free-text note on a whole month. */

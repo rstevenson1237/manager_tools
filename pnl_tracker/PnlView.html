@@ -237,8 +237,11 @@
         </select></div>
       <div class="field"><label for="tr-key">Line</label>
         <select id="tr-key" v-model="trendKey" @change="loadTrends">
-          <option v-for="k in TREND_KEYS" :key="k.key" :value="k.key">{{ k.label }}</option>
+          <optgroup v-for="g in trendOptions" :key="g.key" :label="g.label">
+            <option v-for="k in g.defs" :key="k.key" :value="k.key">{{ k.label }}</option>
+          </optgroup>
         </select></div>
+      <label v-if="trendProperty === 'ALL'" style="display:flex;align-items:center;gap:6px;align-self:flex-end;padding-bottom:8px;font-size:13px" title="Count a property in a month only if it also has that month last year"><input type="checkbox" v-model="trendSameStore" @change="loadTrends"> Same store</label>
       <div class="field"><label for="tr-end">Ending</label>
         <select id="tr-end" v-model="period" @change="loadTrends">
           <option v-for="p in periods" :key="p" :value="p">{{ monthLabel(p) }}</option>
@@ -246,9 +249,11 @@
     </div>
   </div>
   <div v-if="loading.trends" class="muted"><span class="spin"></span>Loading…</div>
-  <template v-if="chart && !loading.trends">
-    <div class="card">
-      <h2 style="margin-bottom:8px">{{ chart.label }} · last 24 months</h2>
+  <template v-if="trends && !loading.trends">
+    <div v-if="!chart" class="card"><h2>{{ trends[0].label }}</h2>
+      <p class="muted" style="margin:6px 0 0">Nothing on file for this line in the last 24 months{{ trends[0].sameStore ? ' (same store: a property counts only in months it also had a year earlier)' : '' }}. {{ trendEmptyHint }}</p></div>
+    <div v-else class="card">
+      <h2 style="margin-bottom:8px">{{ chart.label }} · last 24 months<span v-if="chart.sameStore" class="muted" style="font-weight:400"> · same store</span></h2>
       <svg v-bind="{ viewBox: '0 0 ' + chart.w + ' ' + chart.h }" :style="{ width: '100%', aspectRatio: chart.w + ' / ' + chart.h, display: 'block' }" role="img" :aria-label="chart.label + ' by month, actual against budget and last year'">
         <g v-for="g in chart.grid" :key="g.y">
           <line :x1="chart.left" :x2="chart.w - 10" :y1="g.y" :y2="g.y" stroke="#EDEDE8"></line>
@@ -258,16 +263,17 @@
         <polyline v-if="chart.budget" :points="chart.budget" fill="none" stroke="#5A6069" stroke-width="1.5" stroke-dasharray="5 4"></polyline>
         <polyline v-for="(seg, i) in chart.actualSegments" :key="'s' + i" :points="seg" fill="none" stroke="#1F5FAD" stroke-width="2.5"></polyline>
         <g v-for="p in chart.dots" :key="p.period">
-          <circle :cx="p.x" :cy="p.y" r="4.5" :fill="p.final ? '#1F5FAD' : '#fff'" stroke="#1F5FAD" stroke-width="2"><title>{{ monthLabel(p.period) }}: {{ chart.isPct ? pct(p.v) : money(p.v) }}{{ p.final ? '' : ' (' + stageLabel(p.stage) + ')' }}</title></circle>
+          <circle :cx="p.x" :cy="p.y" r="4.5" :fill="p.final ? '#1F5FAD' : '#fff'" stroke="#1F5FAD" stroke-width="2"><title>{{ p.tip }}</title></circle>
         </g>
         <text v-for="m in chart.xLabels" :key="m.x" :x="m.x" :y="chart.h - 6" font-size="11" fill="#5A6069" text-anchor="middle">{{ m.label }}</text>
       </svg>
       <div class="muted" style="display:flex;flex-wrap:wrap;gap:14px">
         <span><b class="good">●</b> actual (hollow = month to date or preliminary)</span><span>- - budget</span><span style="color:#8A9099">— same month last year</span>
+        <span v-if="chart.projected">The month to date is projected to a full month from the days on file (hover for the figure so far).</span>
       </div>
     </div>
     <div class="card flush">
-      <div class="head"><h2>Last 12 months</h2><span class="muted">Actual, with variance to budget underneath where a budget exists</span></div>
+      <div class="head"><h2>Last 12 months</h2><span class="muted">Actual, with variance to budget underneath where a budget exists; * projected for the month</span></div>
       <div class="scroll">
         <table style="min-width:1000px">
           <thead><tr><th>Line</th><th v-for="p in matrixPeriods" :key="p">{{ monthLabel(p, true) }}</th></tr></thead>
@@ -277,8 +283,8 @@
               <td v-for="c in t.cells" :key="c.period">
                 <template v-if="c.actual == null"><span class="muted">—</span></template>
                 <template v-else>
-                  <div :style="{ fontWeight: c.final ? 700 : 400, fontStyle: c.final ? 'normal' : 'italic' }">{{ t.isPct ? pct(c.actual) : money(c.actual / 1000) + 'k' }}</div>
-                  <div v-if="c.delta != null" :class="cls(c.delta)" style="font-size:11px">{{ t.isPct ? signedPts(c.delta) : signed(c.delta / 1000) + 'k' }}</div>
+                  <div :style="{ fontWeight: c.final ? 700 : 400, fontStyle: c.final ? 'normal' : 'italic' }" :title="c.projected ? 'Projected for the full month' : ''">{{ trendCell(c.actual, t.unit) }}{{ c.projected ? '*' : '' }}</div>
+                  <div v-if="c.delta != null" :class="cls(c.delta)" style="font-size:11px">{{ trendDelta(c.delta, t.unit) }}</div>
                 </template>
               </td>
             </tr>

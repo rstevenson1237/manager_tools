@@ -224,7 +224,7 @@ console.log('Inventory: endpoints (against the Apps Script stand-in)');
 function app(user) {
   const ctx = vm.createContext({ console: console, Math: Math, JSON: JSON, Date: Date });
   mock.installGasMock(ctx, { user: 'robert.stevenson@atlasrestaurantgroup.com' });
-  ['Parse.gs', 'Budget.gs', 'Analysis.gs', 'Store.gs', 'Review.gs', 'InventoryRules.gs', 'InventoryCheck.gs', 'Code.gs', 'Import.gs', 'InventoryApi.gs'].forEach(f => {
+  h.APP_FILES.forEach(f => {
     vm.runInContext(fs.readFileSync(path.join(h.ROOT, f), 'utf8'), ctx, { filename: f });
   });
   ctx.setup();

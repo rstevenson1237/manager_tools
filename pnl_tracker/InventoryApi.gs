@@ -185,6 +185,7 @@ function commitInventoryUpload(csvText, fileName, property, period, label) {
     }
     appendDataRow_(ss, 'uploads', [check.id, at, who, check.file, 'inventory', '', check.period, check.property,
       check.items, check.label + (plan.existing ? ' (replaced ' + plan.existing.uploadedAt.slice(0, 10) + ')' : '')]);
+    refreshFacts_(ss);
     SpreadsheetApp.flush();
     return safe_({ countId: check.id, property: check.property, period: check.period, label: check.label,
       items: check.items, picked: check.picked, highImpact: check.highImpact, replaced: !!plan.existing });
@@ -205,6 +206,7 @@ function removeInventoryCount(countId) {
     if (!rows.some(function (r) { return String(r[0]) === id; })) return { removed: false };
     writeDataRows_(ss, 'invChecks', rows.filter(function (r) { return String(r[0]) !== id; }));
     writeDataRows_(ss, 'invFlags', readDataRows_(ss, 'invFlags').filter(function (r) { return String(r[0]) !== id; }));
+    refreshFacts_(ss);
     return { removed: true };
   } finally {
     lock.releaseLock();

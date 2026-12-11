@@ -69,6 +69,21 @@ function menuPartsOf_(parts, property) {
   return mine;
 }
 
+/** Codes of the properties with a menu audit list. */
+function menuAuditProperties_(ss) {
+  const seen = {};
+  readDataRows_(ss, 'bevAudit').forEach(function (r) { seen[String(r[0])] = true; });
+  return Object.keys(seen);
+}
+
+/** The property's menu audit counts for Monthly Facts, or null without a list. */
+function menuFactSnapshot_(ss, property) {
+  const items = readMenuItems_(ss, property);
+  if (!items.length) return null;
+  const a = maBuildAudit_({ property: property, items: items, guidelines: readMenuGuidelines_(ss, property) || maDefaultGuidelines_() });
+  return { items: a.totals.items, linked: a.totals.linked, toast: a.totals.toastOk, priceOff: a.counts.price, at: new Date().toISOString() };
+}
+
 /** Properties: configured ones plus any with menu audit items. */
 function menuProperties_(ss, config) {
   const list = (config.properties || []).map(function (p) { return { code: p.code, name: p.name, active: p.active !== false }; });
@@ -181,6 +196,7 @@ function commitMenuUpload(csvText, fileName, property) {
     }
     const summary = menuSummaryText_(plan);
     const id = logMenuUpload_(ss, fileName, plan.part, property, plan.rows, summary, at);
+    updateFactsMenu_(ss, property, menuFactSnapshot_(ss, property));
     SpreadsheetApp.flush();
     return safe_({ part: plan.part, rows: plan.rows, summary: summary, uploadId: id });
   } finally {
@@ -209,6 +225,7 @@ function setMenuItem(property, itemName, change) {
     }
     if (it.toast !== MA_OK) { it.price = ''; it.button = ''; }
     writeMenuItems_(ss, property, items);
+    updateFactsMenu_(ss, property, menuFactSnapshot_(ss, property));
     return safe_(it);
   } finally {
     lock.releaseLock();
@@ -245,6 +262,7 @@ function saveMenuGuidelines(property, input, source) {
     const changes = maDiffGuidelines_(before, g);
     if (before && !changes.length) return safe_({ changes: 0 });
     writeMenuGuidelines_(ss, property, g);
+    updateFactsMenu_(ss, property, menuFactSnapshot_(ss, property));
     logMenuUpload_(ss, String(source || 'edited in the app'), 'guidelines', property,
       MA_LISTS.reduce(function (n, l) { return n + Object.keys(g.lists[l]).length; }, 0), changes.length + ' change' + (changes.length === 1 ? '' : 's'));
     return safe_({ changes: changes.length });

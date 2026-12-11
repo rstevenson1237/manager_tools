@@ -132,6 +132,7 @@ function commitPnlUpload(csvText, fileName, asOf) {
     appendDataRow_(ss, 'uploads', [uploadId, new Date().toISOString(), currentUserEmail_(), String(fileName || ''),
       parsed.format, parsed.detailed ? 'yes' : 'no', periods.join(', '), Object.keys(props).join(', '),
       built.actuals.length + built.detail.length, '']);
+    refreshFacts_(ss);
     SpreadsheetApp.flush();
     return safe_({ uploadId: uploadId, months: built.months.length, rows: built.actuals.length + built.detail.length,
       periods: periods, latest: periods[periods.length - 1] });
@@ -207,6 +208,7 @@ function commitBudgetUpload(token, property, year) {
     appendDataRow_(ss, 'uploads', [Utilities.getUuid().slice(0, 8), new Date().toISOString(), currentUserEmail_(), '',
       'budget', '', String(budget.year), property, rows.length, '']);
     CacheService.getScriptCache().remove('budget:' + token);
+    refreshFacts_(ss);
     return safe_({ property: property, year: budget.year, rows: rows.length, status: budgetStatus_(budget.year, today_()) });
   } finally {
     lock.releaseLock();

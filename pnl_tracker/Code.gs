@@ -12,7 +12,9 @@
  *     Parse.gs     reads R365 P&L CSV exports (monthly side-by-side, trailing 12)
  *     Budget.gs    reads the annual budget workbook (Google Sheet or .xlsx)
  *     Store.gs     sheet layouts; parsed upload ⇄ sheet rows ⇄ in-memory store
- *     Analysis.gs  period report, flags, portfolio, trends
+ *     Analysis.gs  period report, flags, portfolio
+ *     Facts.gs     Monthly Facts (one row per property-month across P&L,
+ *                  budget, labor, inventory, menu audit) and the trends
  *     Review.gs    budget review
  *     InventoryRules.gs  reads the inventory count export and picks what to
  *                  question (the same file as inventory_audit's)
@@ -58,7 +60,7 @@ const TEXT_COLUMNS = { actuals: [1, 2, 3, 10], detail: [1, 2, 3, 4], budget: [2,
  * older, the first call moves the data over (migrateData_).
  */
 const DATA_LAYOUT_KEY = 'PNL_DATA_LAYOUT';
-const DATA_LAYOUT = '2';
+const DATA_LAYOUT = '3';
 
 /**
  * Sheets every P&L view reads. Their rows are kept in the script cache
@@ -66,7 +68,7 @@ const DATA_LAYOUT = '2';
  * Edited the sheets by hand? Run clearDataCache() (otherwise the cache keeps
  * the old rows for up to 6 hours, unless the number of rows changed).
  */
-const CACHED_SHEETS = { actuals: true, budget: true, tags: true, detail: true };
+const CACHED_SHEETS = { actuals: true, budget: true, tags: true, detail: true, facts: true };
 const DATA_VERSION_KEY = 'PNL_DATA_VERSION_';   // + sheet key: one property each, so two writes at once cannot undo each other
 const CACHE_SECONDS = 21600;
 const CACHE_CHUNK = 90000;        // characters per cache value (the limit is 100 KB)
@@ -149,7 +151,10 @@ function buildDataWorkbook_(ss) {
  *                zero → one row per property and year.
  *   Actuals      the sales and beverage cost sub-lines, from Detail.
  *   Detail       sorted by property, then month.
- *   Labor Items  sorted by week, then property.
+ *   Labor Items  sorted by week, then property; only the current and future
+ *                weeks and each property's latest past week are kept.
+ *   Monthly Facts  built from everything on file, with a menu audit
+ *                snapshot of each property's current counts.
  *   Headers      sheets that gained a column get the new heading.
  * Old sheets no longer used (Bev Requests, Bev Items…) are left for an admin to delete.
  */
@@ -175,11 +180,81 @@ function migrateData_(ss) {
     if (subs.length) appendDataRows_(ss, 'actuals', subs);
     if (!isSorted_(detail, byPropertyThenPeriod_)) writeDataRows_(ss, 'detail', detail.sort(byPropertyThenPeriod_));
     const items = readDataRows_(ss, 'laborItems');
-    if (!isSorted_(items, byWeekThenProperty_)) writeDataRows_(ss, 'laborItems', items.sort(byWeekThenProperty_));
+    const keep = laborItemWeeksToKeep_(items, today_());
+    const kept = items.filter(function (r) { return keep[String(r[1]) + '|' + laborDate_(r[0])]; });
+    if (kept.length !== items.length || !isSorted_(kept, byWeekThenProperty_)) writeDataRows_(ss, 'laborItems', kept.sort(byWeekThenProperty_));
+    const menu = {};
+    menuAuditProperties_(ss).forEach(function (code) {
+      const snap = menuFactSnapshot_(ss, code);
+      if (snap) menu[code + '|' + today_().slice(0, 7)] = snap;
+    });
+    refreshFacts_(ss, menu, true);
     props.setProperty(DATA_LAYOUT_KEY, DATA_LAYOUT);
   } finally {
     lock.releaseLock();
   }
+}
+
+/* ------------------------------------------------------------- MONTHLY FACTS */
+
+/** Monthly Facts as stored (factFromRow_). */
+function readFacts_(ss) { return readDataRows_(ss, 'facts').map(factFromRow_); }
+
+/**
+ * Rebuild Monthly Facts from everything on file (Facts.gs). Called after
+ * every upload and removal. A failure is logged, not thrown: the upload is
+ * already saved, and rebuildFacts() in the editor runs it again.
+ * @param {Object=} menu   new menu audit snapshots { 'property|period': … }
+ * @param {boolean=} strict  throw instead of logging (setup and the move)
+ */
+function refreshFacts_(ss, menu, strict) {
+  try {
+    const config = readConfig_(ss);
+    const facts = buildFacts_({
+      store: loadStore_(ss),
+      laborWeeks: readDataRows_(ss, 'laborWeeks').map(laborWeekFromRow_),
+      laborJobs: readDataRows_(ss, 'laborJobs').map(laborJobFromRow_),
+      groupOf: laborGroupFn_(config.labor.jobs),
+      invChecks: readDataRows_(ss, 'invChecks').map(inventoryCheckFromRow_),
+      previous: readFacts_(ss),
+      menu: menu || {}
+    });
+    writeDataRows_(ss, 'facts', facts.map(factRow_));
+    return facts.length;
+  } catch (e) {
+    if (strict) throw e;
+    Logger.log('Monthly Facts were not rebuilt: ' + e.message + '. Run rebuildFacts() in the editor.');
+    console.error('Monthly Facts were not rebuilt: ' + (e.stack || e.message));
+    return null;
+  }
+}
+
+/**
+ * Only the menu audit snapshot of one property-month changes (a menu upload,
+ * a flag set by hand, new guidelines): no need to rebuild everything.
+ */
+function updateFactsMenu_(ss, property, snap) {
+  if (!snap) return;
+  const period = today_().slice(0, 7);
+  const facts = readFacts_(ss);
+  let f = facts.filter(function (x) { return x.property === property && x.period === period; })[0];
+  if (!f) {
+    f = buildFacts_({ menu: (function () { const m = {}; m[property + '|' + period] = snap; return m; })() })[0];
+    facts.push(f);
+    facts.sort(function (a, b) {
+      return a.property < b.property ? -1 : a.property > b.property ? 1 : (a.period < b.period ? -1 : a.period > b.period ? 1 : 0);
+    });
+  } else {
+    f.menuItems = snap.items; f.menuLinked = snap.linked; f.menuToast = snap.toast; f.menuPriceOff = snap.priceOff; f.menuAt = snap.at;
+  }
+  writeDataRows_(ss, 'facts', facts.map(factRow_));
+}
+
+/** Run from the editor: rebuild Monthly Facts from everything on file. */
+function rebuildFacts() {
+  const ss = dataSpreadsheet_();
+  const n = refreshFacts_(ss, null, true);
+  Logger.log('Monthly Facts rebuilt: ' + n + ' property-months.');
 }
 
 /** Run from the editor after changing the data sheets by hand: the next read comes from the sheets. */
@@ -553,6 +628,7 @@ function getBootstrap() {
     email: email, configured: true, role: role, isAdmin: role === 'admin',
     properties: store.properties, months: months, latestPeriod: latest, budgets: budgets,
     rules: config.rules, spreadsheetUrl: role === 'admin' ? ss.getUrl() : null, today: today_(),
+    trendGroups: TREND_GROUPS, trendDefs: TREND_DEFS.map(function (d) { return { key: d.key, label: d.label, group: d.group, unit: trendUnit_(d) }; }),
     canEditInventory: canEditInventory_(ss, role), inventoryOnly: false
   });
 }
@@ -583,13 +659,25 @@ function getPeriodReport(property, period, grouping) {
   return safe_(buildGroupedReport_(loadStore_(ss, { detail: String(property) }), String(property), String(period), String(grouping || 'month')));
 }
 
-/** Monthly series for a property (or 'ALL') and several lines or ratios. */
-function getTrends(property, keys, endPeriod, months) {
+/**
+ * Monthly series for a property (or 'ALL') and several trends, from Monthly
+ * Facts only. opts.sameStore: for 'ALL', only properties with data the same
+ * month last year.
+ */
+function getTrends(property, keys, endPeriod, months, opts) {
   const ss = dataSpreadsheet_();
   requireViewer_(ss);
-  const store = loadStore_(ss);
+  const config = readConfig_(ss);
+  const facts = readFacts_(ss);
+  const known = {};
+  const props = (config.properties || []).filter(function (p) { return p.active !== false; }).map(function (p) { known[p.code] = true; return p.code; });
+  facts.forEach(function (f) {   // properties seen only in data count as active, as elsewhere
+    if (!known[f.property] && !(config.properties || []).some(function (p) { return p.code === f.property; })) { known[f.property] = true; props.push(f.property); }
+  });
   const list = Array.isArray(keys) ? keys : [keys];
-  return safe_(list.map(function (k) { return buildTrend_(store, String(property), String(k), String(endPeriod), Number(months) || 24); }));
+  return safe_(list.map(function (k) {
+    return buildFactTrend_(facts, props, String(property), String(k), String(endPeriod), Number(months) || 24, { sameStore: !!(opts && opts.sameStore) });
+  }));
 }
 
 /** ------------------------------------------------------ ADMIN WRITES */
@@ -633,6 +721,7 @@ function removeMonth(property, period) {
   try {
     writeDataRows_(ss, 'actuals', withoutMonths_(readDataRows_(ss, 'actuals'), months));
     writeDataRows_(ss, 'detail', withoutMonths_(readDataRows_(ss, 'detail'), months));   // stays sorted
+    refreshFacts_(ss);
     return { removed: true };
   } finally {
     lock.releaseLock();
@@ -649,6 +738,7 @@ function removeBudget(property, year) {
     writeDataRows_(ss, 'budget', readDataRows_(ss, 'budget').filter(function (r) {
       return !(Number(r[0]) === Number(year) && String(r[1]) === String(property));
     }));
+    refreshFacts_(ss);
     return { removed: true };
   } finally {
     lock.releaseLock();

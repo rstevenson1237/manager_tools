@@ -239,8 +239,7 @@ console.log('Menu audit: endpoints (against the Apps Script stand-in)');
 function app(user) {
   const ctx = vm.createContext({ console: console, Math: Math, JSON: JSON, Date: Date });
   mock.installGasMock(ctx, { user: 'robert.stevenson@atlasrestaurantgroup.com' });
-  ['Parse.gs', 'Budget.gs', 'Analysis.gs', 'Store.gs', 'Review.gs', 'InventoryRules.gs', 'InventoryCheck.gs', 'MenuAudit.gs', 'Code.gs', 'Import.gs',
-    'InventoryApi.gs', 'MenuAuditApi.gs'].forEach(f => {
+  h.APP_FILES.forEach(f => {
     vm.runInContext(fs.readFileSync(path.join(h.ROOT, f), 'utf8'), ctx, { filename: f });
   });
   ctx.setup();
@@ -341,6 +340,18 @@ test('guidelines: saving reports the changes; saving again with nothing new chan
   same(a.saveMenuGuidelines('TST1', G).changes, 2);
   same(a.saveMenuGuidelines('TST1', G).changes, 0);
   same(a.getMenuAuditReport('TST1').parts.guidelines.summary, '2 changes');
+});
+
+test('Monthly Facts keep a snapshot of the counts for this month', () => {
+  const a = loaded('rm@example.com');
+  const month = a.today_().slice(0, 7);
+  const f = () => a.readFacts_(a.dataSpreadsheet_()).filter(x => x.property === 'TST1' && x.period === month)[0];
+  same([f().menuItems, f().menuLinked, f().menuToast, f().menuPriceOff], [18, 12, 12, audit().counts.price]);
+  a.setMenuItem('TST1', 'RUM No Recipe', { recipe: 'Yes' });
+  same(f().menuLinked, 13, 'a flag set by hand updates it');
+  a.__setUser('robert.stevenson@atlasrestaurantgroup.com');
+  a.rebuildFacts();
+  same(f().menuLinked, 13, 'kept when the facts are rebuilt');
 });
 
 test('access: viewers read, reviewers change', () => {

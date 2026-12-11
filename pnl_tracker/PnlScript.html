@@ -2,27 +2,15 @@
   /* P&L reports: Portfolio, Period report and Trends (included by Index.html
    * before the main script). The main app mixes this in: it shares boot, go(),
    * toast(), the grouping and period, and the number formatting. */
-  const TREND_KEYS = [
-    { key: 'OI_PCT', label: 'Operating income %' }, { key: 'OPERATING_INCOME', label: 'Operating income ($)' },
-    { key: 'NET_SALES', label: 'Net sales' }, { key: 'PRIME_PCT', label: 'Prime cost %' },
-    { key: 'COS_PCT', label: 'Cost of sales %' }, { key: 'LABOR_PCT', label: 'Labor %' },
-    { key: 'EXP_PCT', label: 'Expenses (7000) %' },
-    { key: '5002', label: '5002 Food Cost' }, { key: '5185', label: '5185 Beer, Wine & Liquor' },
-    { key: '6110', label: '6110 Management' }, { key: '6201', label: '6201 FOH Hourly' }, { key: '6209', label: '6209 BOH Hourly' },
-    { key: '6275', label: '6275 Payroll Related' }, { key: '7005', label: '7005 Direct Operating' },
-    { key: '7202', label: '7202 Music & Entertainment' }, { key: '7300', label: '7300 Marketing' },
-    { key: '7400', label: '7400 Utilities' }, { key: '7500', label: '7500 General & Admin' },
-    { key: '7590', label: '7590 Repairs & Maintenance' }, { key: '9100', label: '9100 Management Fee' },
-    { key: '8100', label: '8100 Occupancy' }
-  ];
+  /* The Line choices come from the server (boot.trendDefs, grouped by boot.trendGroups): every
+   * trend is worked out from Monthly Facts (see Facts.gs). */
   const MATRIX_KEYS = ['NET_SALES', 'OPERATING_INCOME', 'OI_PCT', 'PRIME_PCT', 'LABOR_PCT', 'EXP_PCT'];
 
   const PnlMixin = {
     data() {
       return {
-        TREND_KEYS,
         portfolio: null, report: null, reportError: '', trends: null, noteDraft: '',
-        trendProperty: 'ALL', trendKey: 'OI_PCT'
+        trendProperty: 'ALL', trendKey: 'OI_PCT', trendSameStore: false
       };
     },
     computed: {
@@ -46,6 +34,16 @@
         });
         return out;
       },
+      trendOptions() {
+        const defs = (this.boot && this.boot.trendDefs) || [];
+        return ((this.boot && this.boot.trendGroups) || []).map(g => ({ key: g.key, label: g.label, defs: defs.filter(d => d.group === g.key) }))
+          .filter(g => g.defs.length);
+      },
+      trendEmptyHint() {
+        const d = ((this.boot && this.boot.trendDefs) || []).filter(x => x.key === this.trendKey)[0];
+        return { labor: 'Labor lines come from weekly labor exports (actual weeks, not schedules).', inv: 'Inventory lines come from inventory checks.',
+          menu: 'Menu audit lines come from a snapshot taken each month a menu audit is saved.' }[d && d.group] || 'P&L lines come from uploaded P&L months.';
+      },
       chart() {
         if (!this.trends || !this.trends.length) return null;
         const t = this.trends[0];
@@ -64,11 +62,15 @@
         const segs = []; let cur = [];
         t.points.forEach((p, i) => { if (p.actual == null) { if (cur.length > 1) segs.push(cur.join(' ')); cur = []; } else cur.push(X(i) + ',' + Y(p.actual)); });
         if (cur.length > 1) segs.push(cur.join(' '));
-        const grid = []; for (let g = 0; g <= 4; g++) { const v = lo + (hi - lo) * g / 4; grid.push({ y: Y(v), label: t.isPct ? v.toFixed(0) + '%' : this.compact(v) }); }
+        const grid = []; for (let g = 0; g <= 4; g++) { const v = lo + (hi - lo) * g / 4; grid.push({ y: Y(v), label: this.trendAxis(v, t.unit) }); }
         return {
-          w, h, left, label: t.label, isPct: t.isPct, grid,
+          w, h, left, label: t.label, unit: t.unit, sameStore: t.sameStore, grid,
+          projected: t.points.some(p => p.projected),
           budget: line('budget'), ly: line('ly'), actualSegments: segs,
-          dots: t.points.map((p, i) => p.actual == null ? null : { period: p.period, x: X(i), y: Y(p.actual), v: p.actual, stage: p.stage, final: p.stage === 'settled' }).filter(Boolean),
+          dots: t.points.map((p, i) => p.actual == null ? null : { period: p.period, x: X(i), y: Y(p.actual), v: p.actual, stage: p.stage, final: p.stage === 'settled',
+            tip: this.monthLabel(p.period) + ': ' + this.trendFmt(p.actual, t.unit) + (p.projected ? ' projected for the month (' + this.trendFmt(p.raw, t.unit) + ' so far' + (p.dataDays ? ', ' + p.dataDays + ' days' : '') + ')' : '') +
+              (p.stage && p.stage !== 'settled' ? ' · ' + this.stageLabel(p.stage) : '') + (t.property === 'ALL' ? ' · ' + p.properties + (p.properties === 1 ? ' property' : ' properties') : '') +
+              (p.budget != null ? ' · budget ' + this.trendFmt(p.budget, t.unit) : '') + (p.ly != null ? ' · last year ' + this.trendFmt(p.ly, t.unit) : '') }).filter(Boolean),
           xLabels: t.points.map((p, i) => ({ x: X(i), label: i % 3 === 0 || i === n - 1 ? this.monthLabel(p.period, true) : '' }))
         };
       },
@@ -119,13 +121,25 @@
       matrix() {
         if (!this.trends) return [];
         return this.trends.slice(1).map(t => ({
-          key: t.key, label: t.label, isPct: t.isPct,
-          cells: t.points.slice(-12).map(p => ({ period: p.period, actual: p.actual, final: p.stage === 'settled',
-            delta: p.actual == null || p.budget == null ? null : (HIGHER_BETTER[t.key] ? 1 : -1) * (p.actual - p.budget) }))
+          key: t.key, label: t.label, unit: t.unit,
+          cells: t.points.slice(-12).map(p => ({ period: p.period, actual: p.actual, final: p.stage === 'settled', projected: p.projected,
+            delta: p.actual == null || p.budget == null ? null : t.up * (p.actual - p.budget) }))
         }));
       }
     },
     methods: {
+      /** A trend value in its unit: pct, money, hours, days or number. */
+      trendFmt(v, unit) {
+        if (v == null || isNaN(v)) return '—';
+        if (unit === 'pct') return this.pct(v);
+        if (unit === 'money') return '$' + this.money(v);
+        if (unit === 'hours') return (Math.round(v * 10) / 10).toLocaleString('en-US') + ' hrs';
+        if (unit === 'days') return v.toFixed(1) + ' days';
+        return (Math.round(v * 10) / 10).toLocaleString('en-US');
+      },
+      trendAxis(v, unit) { return unit === 'pct' ? v.toFixed(0) + '%' : unit === 'money' ? this.compact(v) : unit === 'days' ? v.toFixed(0) : this.compact(v); },
+      trendCell(v, unit) { return unit === 'pct' ? this.pct(v) : unit === 'money' ? this.money(v / 1000) + 'k' : this.trendFmt(v, unit); },
+      trendDelta(v, unit) { return unit === 'pct' ? this.signedPts(v) : this.signed(v / 1000) + 'k'; },
       barWidth(v) { const max = Math.max(40, ...this.portfolio.rows.filter(r => r.onFile).map(r => r.oiPct || 0)); return Math.max(0, Math.min(100, (v || 0) / max * 100)) + '%'; },
       groupKey(p, grouping) { return grouping === 'quarter' ? p.slice(0, 4) + 'Q' + quarterOf(p) : p; },
       groupLabel(p, grouping) {
@@ -202,7 +216,8 @@
       async loadTrends() {
         if (!this.period) return;
         this.loading.trends = true;
-        try { this.trends = await gas('getTrends', this.trendProperty, [this.trendKey].concat(MATRIX_KEYS), this.period, 24); }
+        try { this.trends = await gas('getTrends', this.trendProperty, [this.trendKey].concat(MATRIX_KEYS), this.period, 24,
+          { sameStore: this.trendProperty === 'ALL' && this.trendSameStore }); }
         catch (err) { this.toast(err.message, 'error'); }
         this.loading.trends = false;
       },

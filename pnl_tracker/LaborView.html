@@ -171,6 +171,7 @@
             <span :class="['badge', labStageClass(labRep.stage)]">{{ labStage(labRep.stage) }}</span></h1>
         </div>
         <question-overview :set="labQs"></question-overview>
+        <div v-if="!labRep.detailKept" class="banner info">An older week: its sales, hours and pay by job code are kept, but the people-level detail (off the schedule, overtime by person, the days) is kept only for the latest past week and the weeks ahead.</div>
         <div v-if="labRep.stage === 'schedule'" class="banner info">The week has not started: this is the schedule as written, judged against the forecast<template v-if="labRep.targetSource"> and {{ labRep.targetSource === 'budget' ? 'the budget' : labWeeksText(labRep.recentWeeks) }}</template>. Upload the week again once it is over to see actuals.</div>
         <div v-else-if="labRep.stage === 'partial'" class="banner warn">The week is not over yet: actuals run only to the upload.</div>
         <div v-if="!labRep.targetSource" class="banner warn">No budget for this property and no weeks on file in the 8 weeks before: labor % has no target yet.</div>
@@ -273,7 +274,7 @@
           </div>
         </div>
 
-        <template v-if="labRep.stage !== 'schedule' && labOff">
+        <template v-if="labRep.stage !== 'schedule' && labOff && labRep.detailKept">
           <div class="card flush">
             <div class="head"><h2>People off the schedule · {{ labPeople.length }}</h2>
               <span class="muted">Against the schedule in R365 when the week was exported ·
@@ -326,7 +327,7 @@
           </div>
         </template>
 
-        <div class="card flush" v-if="labRep.people.overtime.length || labRep.people.scheduledOver.length">
+        <div class="card flush" v-if="labRep.detailKept && (labRep.people.overtime.length || labRep.people.scheduledOver.length)">
           <div class="head"><h2>Overtime</h2><span class="muted">Over {{ labRep.rules.weeklyOtHrs }} hours in the week at this property. Premium = half the straight-time rate per overtime hour (an estimate)</span></div>
           <div class="scroll">
             <table style="min-width:820px">
@@ -347,7 +348,7 @@
           </div>
         </div>
 
-        <div class="card flush">
+        <div class="card flush" v-if="labRep.detailKept">
           <div class="head"><h2>By day</h2><span class="muted">Hours scheduled{{ labRep.stage === 'schedule' ? '' : ' / worked' }}</span></div>
           <div class="scroll">
             <table style="min-width:760px">

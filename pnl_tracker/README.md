@@ -70,6 +70,11 @@ embeddable in Google Sites.
    first time anyone opens the app, it moves the data over (a few seconds,
    once). Running **`setup()`** does the same. It does not delete anything
    except budget rows it has folded into fewer rows.
+11. Adding Monthly Facts (see *Monthly Facts and Trends* below): replace
+   every `.gs` file (adding `Facts.gs`) and the HTML files. Nothing to run:
+   the first time anyone opens the app it builds the *Monthly Facts* tab,
+   takes this month's menu audit snapshot, and trims Labor Items to the
+   weeks that are kept (section 7). Running **`setup()`** does the same.
 
 Properties register themselves the first time an upload contains them
 (code and name come from R365, e.g. `ARG1M - Bygone`). Rename or hide them
@@ -114,13 +119,14 @@ app rewrites them.
 
 | Tab | Holds |
 |---|---|
-| `Actuals` | Category lines (4100, 5002, 7005, 9100 …), subtotals (NET_SALES, OPERATING_INCOME …) and the sales and beverage cost sub-lines (kind `sub`, section 4): one row per month × property × line. Trends and the portfolio use only this. New R365 categories are picked up automatically. |
+| `Actuals` | Category lines (4100, 5002, 7005, 9100 …), subtotals (NET_SALES, OPERATING_INCOME …) and the sales and beverage cost sub-lines (kind `sub`, section 4): one row per month × property × line. The portfolio uses only this. New R365 categories are picked up automatically. |
 | `Detail` | Sub-accounts from detailed uploads (7165 Linen, 9060 Legal …), sorted by property, then month. Read one property at a time, for the period report's flag drivers and the budget review. |
 | `Budget` | Per property and year: the rolled-up lines, the GL rows from the 12 MONTH tab that have a budget, one `glzero` row naming the GL rows budgeted at zero all year, and one `days` row per month with the daily sales budget. |
 | `Tags` | Manager notes on a month, and "timing / accrual" tags on a line. |
 | `Uploads` | Who uploaded what and when. |
 | `Inventory Checks`, `Inventory Flags` | The inventory check: one row per count, plus the items the rules picked (section 6). |
-| `Labor Weeks`, `Labor Jobs`, `Labor Items` | The labor review: per property and week, the totals, one row per job code, and the people the week report names (section 7). |
+| `Labor Weeks`, `Labor Jobs`, `Labor Items` | The labor review: per property and week, the totals, one row per job code, and the people the week report names (section 7). Labor Items is kept only for recent and future weeks. |
+| `Monthly Facts` | One row per property and month, built by the app from the other tabs: the P&L lines trends need (actual and budget), labor from the weekly exports, inventory check totals and the menu audit snapshot. Trends read only this. |
 | `Bev Audit` | The menu audit: one row per beverage item in each property's latest R365 inventory, with Recipe Linked, Toast, Toast Button, Toast Price and Added, when the item first appeared (section 9). |
 | `Bev Guidelines` | The menu audit's pricing guidelines. |
 | `_Config` (hidden) | Viewers, properties, flag rule, inventory reviewers, labor locations and job code groups. |
@@ -129,14 +135,15 @@ app rewrites them.
 
 Each view reads only what it shows:
 
-- The dashboard, portfolio, trends and settings read Actuals, Budget and
-  Tags. None of them reads Detail: the sub-lines are in Actuals.
+- The dashboard, portfolio and settings read Actuals, Budget and Tags.
+  None of them reads Detail: the sub-lines are in Actuals.
+- Trends read only Monthly Facts (about 37,000 cells on the real data).
 - The period report and the budget review also read the one property's
   block of Detail.
 - The labor week report reads only that week's block of Labor Items.
 - The settings in `_Config` are read once per call.
 
-Actuals, Budget, Tags and each property's Detail are kept in the script
+Actuals, Budget, Tags, Monthly Facts and each property's Detail are kept in the script
 cache for up to 6 hours, compressed, so the next call reads no sheet. Every
 write through the app gives that tab a new version, so the next read comes
 from the sheet. If a tab is edited by hand, run **`clearDataCache()`** in
@@ -146,6 +153,39 @@ number of rows changed.
 On the real data this cut what a P&L view reads from about 395,000 cells
 to about 155,000 before the cache, and Budget from 9,301 rows to 2,447. The
 reports came out the same. [DATA_AUDIT.md](DATA_AUDIT.md) has the figures.
+
+### Monthly Facts and Trends
+
+*Monthly Facts* has one row per property and month. Every upload or removal
+that changes what it holds rebuilds it: P&L months, budgets, labor weeks,
+job code groups and inventory checks. A menu audit change updates only the
+current month's snapshot. Rebuilding is quick (a few hundredths of a second
+on the real data), and an error in it is logged and never stops the upload.
+If the tab looks wrong, run **`rebuildFacts()`** in the editor.
+
+| Fields | From |
+|---|---|
+| Stage, as of, days in the month, days of data, month-to-date share | Actuals and the daily sales budget |
+| `a.` and `b.` for 33 P&L keys (net and gross sales, comps, the sales and cost lines by type, labor, the expense lines, the totals, operating income) | Actuals and Budget |
+| Labor: days, sales, hours (scheduled, actual, overtime, added; FOH, BOH, management), FOH and BOH pay, overtime premium | Labor Weeks and Labor Jobs, actual weeks only. A week that spans two months is split by day. |
+| Inventory: counts and value on hand by type, price and quantity effects, items that went to zero | Inventory Checks |
+| Menu audit: items, recipe linked, in Toast correctly, price off guideline | A snapshot of the Bev Audit counts for each month a menu audit is saved. Past months keep theirs. |
+
+The Trends page picks from about 45 lines in six groups: P&L, cost of sales
+and mix (food, beverage, liquor, beer, wine and NA cost %, beverage and wine
+mix, comps %), P&L lines, labor (sales per labor hour, FOH and BOH %,
+overtime, hours over schedule), inventory (days on hand) and menu audit.
+
+- **Month to date.** In a month still in progress, dollar lines are
+  projected to the full month using the daily sales budget (or the days of
+  data where there is none). The point is hollow, the table marks it with
+  `*`, and the tooltip gives the figure so far. Percentages are not
+  projected.
+- **Same store.** With *All properties*, tick *Same store* to count a
+  property in a month only if it also has that month last year. Without it,
+  last year is shown only for months where every property in the point had
+  last year on file, so the two lines always compare the same properties.
+- **Budget** is shown on P&L lines when every property in the point has one.
 
 ### Budget mapping
 
@@ -409,11 +449,17 @@ property. The week is analysed when it is uploaded, and only this is saved:
 |---|---|---|
 | `Labor Weeks` | Sales, forecast, last year, the week's hour and pay totals | 1 row per property-week |
 | `Labor Jobs` | Per job code: hours and pay (scheduled and actual), overtime hours and premium $, hours and pay added on top of the schedule. **The long-term record**: the dashboard reads only this and Labor Weeks | about 16 rows per property-week |
-| `Labor Items` | Only the people the week report names (off the schedule, covers, shifts nobody worked, overtime, scheduled over 40 hours, the managers' schedule) and one summary row (totals, the by-day table, names read as one person) | about 40 rows per property-week |
+| `Labor Items` | Only the people the week report names (off the schedule, covers, shifts nobody worked, overtime, scheduled over 40 hours, the managers' schedule) and one summary row (totals, the by-day table, names read as one person). **Kept only for** the current week, every week ahead, and each property's latest past week | about 40 rows per property-week |
 
 No employee-by-day rows are kept. For 10 properties, a 2,700-row export
 keeps about 550 rows, a fifth of its size. Employees who worked their
 schedule are not kept by name.
+
+Weekly sales and labor (Labor Weeks, and Labor Jobs with FOH and BOH by
+job code) are kept for every week. Each upload drops the Labor Items of
+older weeks. Their week report still shows the totals, the groups, the job
+codes and overtime (from the job codes), with a note that the people are no
+longer kept.
 
 Changing a job code's group re-totals every week on file. The people already
 named in a past week stay as they were until that week is uploaded again.
@@ -625,7 +671,8 @@ guidelines. Viewers read everything.
 | `Parse.gs` | Reads the three R365 CSV formats; checks every total ties out | No |
 | `Budget.gs` | Reads the budget template; .xlsx conversion at the bottom | Only the last two functions |
 | `Store.gs` | Sheet layouts; upload ⇄ sheet rows ⇄ in-memory store | No |
-| `Analysis.gs` | Period report, flags, portfolio, trends | No |
+| `Analysis.gs` | Period report, flags, portfolio | No |
+| `Facts.gs` | Monthly Facts: building the rows, and every trend line worked out from them | No |
 | `Review.gs` | Budget review | No |
 | `InventoryRules.gs` | Reads the inventory count export and picks what to question. **The same file as inventory_audit's** | No |
 | `InventoryCheck.gs` | The regional check: summary per count, comparison with last month, report, sheet rows | No |

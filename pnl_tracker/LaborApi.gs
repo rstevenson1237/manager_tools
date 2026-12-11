@@ -156,14 +156,19 @@ function commitLaborUpload(csvText, fileName, mapping) {
     });
     // Replacing a week rewrites the sheet; a new week is added at the end.
     const isDropped = function (r) { return Object.prototype.hasOwnProperty.call(drop, String(r[1])) && laborDate_(r[0]) === week; };
-    ['laborWeeks', 'laborJobs', 'laborItems'].forEach(function (key, i) {
-      const rows = [weekRows, jobRows, itemRows][i];
+    ['laborWeeks', 'laborJobs'].forEach(function (key, i) {
+      const rows = [weekRows, jobRows][i];
       const current = readDataRows_(ss, key);
-      if (current.some(isDropped)) {
-        const kept = current.filter(function (r) { return !isDropped(r); }).concat(rows);
-        writeDataRows_(ss, key, key === 'laborItems' ? kept.sort(byWeekThenProperty_) : kept);   // one week stays one block
-      } else appendDataRows_(ss, key, rows);
+      if (current.some(isDropped)) writeDataRows_(ss, key, current.filter(function (r) { return !isDropped(r); }).concat(rows));
+      else appendDataRows_(ss, key, rows);
     });
+    // Labor Items: the people-level analysis, kept for the current and future weeks and the latest past week only.
+    const items = readDataRows_(ss, 'laborItems');
+    const all = items.filter(function (r) { return !isDropped(r); }).concat(itemRows);
+    const keep = laborItemWeeksToKeep_(all, today_());
+    const kept = all.filter(function (r) { return keep[String(r[1]) + '|' + laborDate_(r[0])]; });
+    if (kept.length === items.length + itemRows.length && !items.some(isDropped)) appendDataRows_(ss, 'laborItems', itemRows);
+    else writeDataRows_(ss, 'laborItems', kept.sort(byWeekThenProperty_));   // one week stays one block
 
     // Remember the location mapping and the group of every new job code.
     const config = readConfig_(ss);
@@ -173,6 +178,7 @@ function commitLaborUpload(csvText, fileName, mapping) {
 
     appendDataRow_(ss, 'uploads', [id, at, who, String(fileName || ''), 'labor', '', week, save.map(function (l) { return l.code; }).join(', '),
       plan.parsed.rows, save.map(function (l) { return l.code + ' ' + l.stage + (l.existing ? ' (replaced ' + String(l.existing.uploadedAt).slice(0, 10) + ')' : ''); }).join('; ')]);
+    refreshFacts_(ss);
     SpreadsheetApp.flush();
     return safe_({ week: week, saved: save.map(function (l) { return { property: l.code, location: l.loc.location, stage: l.stage, replaced: !!l.existing }; }),
       skipped: plan.locations.filter(function (l) { return !l.code; }).map(function (l) { return l.loc.location; }) });
@@ -195,6 +201,7 @@ function removeLaborWeek(property, week) {
     writeDataRows_(ss, 'laborWeeks', rows.filter(keep));
     writeDataRows_(ss, 'laborJobs', readDataRows_(ss, 'laborJobs').filter(keep));
     writeDataRows_(ss, 'laborItems', readDataRows_(ss, 'laborItems').filter(keep));
+    refreshFacts_(ss);
     return { removed: true };
   } finally {
     lock.releaseLock();
@@ -214,6 +221,7 @@ function getLaborWeek(property, week) {
   if (!w) return safe_({ report: null, isAdmin: role === 'admin' });
   const jobs = laborJobsByWeek_(readLaborJobs_(ss).filter(function (j) { return j.property === property; }));
   const items = readDataRowsFor_(ss, 'laborItems', 1, week, laborDate_).filter(function (r) { return String(r[1]) === property; });
+  // No rows: an older week, whose people-level analysis is no longer kept.
   // Recent = past weeks in the 8 weeks before this one: older weeks say little about this week's needs.
   const since = laborAddDays_(week, -7 * 8);
   const recent = weeks.filter(function (x) { return x.week < week && x.week >= since && x.stage === 'actual'; })
@@ -221,7 +229,7 @@ function getLaborWeek(property, week) {
     .map(function (x) { return { week: x, jobs: jobs[property + '|' + x.week] || [] }; });
   const report = buildLaborWeekReport_({
     week: w, jobs: jobs[property + '|' + week] || [],
-    analysis: laborAnalysisFromRows_(items),
+    analysis: laborAnalysisFromRows_(items), detailKept: items.length > 0,
     recent: recent, groupOf: laborGroupFn_(config.labor.jobs),
     budget: laborBudgetWeek_(laborBudgetStore_(ss, config), property, week)
   });
@@ -273,6 +281,7 @@ function saveLaborJobGroups(changes) {
       config.labor.jobs[laborJobKey_(job)] = g;
     });
     writeConfig_(ss, config);
+    refreshFacts_(ss);   // the FOH / BOH split of every month follows the groups
   } finally {
     lock.releaseLock();
   }

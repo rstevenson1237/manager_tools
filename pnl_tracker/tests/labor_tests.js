@@ -257,7 +257,7 @@ console.log('Labor: endpoints (against the Apps Script stand-in)');
 function app(user) {
   const ctx = vm.createContext({ console: console, Math: Math, JSON: JSON, Date: Date });
   mock.installGasMock(ctx, { user: 'robert.stevenson@atlasrestaurantgroup.com' });
-  ['Parse.gs', 'Budget.gs', 'Analysis.gs', 'Store.gs', 'Review.gs', 'InventoryRules.gs', 'InventoryCheck.gs', 'Labor.gs', 'Code.gs', 'Import.gs', 'InventoryApi.gs', 'LaborApi.gs']
+  h.APP_FILES
     .forEach(f => vm.runInContext(fs.readFileSync(path.join(h.ROOT, f), 'utf8'), ctx, { filename: f }));
   ctx.setup();
   const ss = ctx.dataSpreadsheet_();
@@ -364,6 +364,29 @@ test('a file that does not add up is not saved; two locations cannot share a pro
   assert.throws(() => a.commitLaborUpload(S.laborCsv(WEEK, [S.sampleGrill()], { breakJob: 'Sample Grill Baltimore|Server' }), 'x.csv'), /does not add up/);
   assert.throws(() => a.commitLaborUpload(past, 'x.csv', { 'Sample Grill Baltimore': 'TST1', 'Harbor House': 'TST1', 'Pop-up Kiosk': '' }), /same property/);
   same(rows(a, 'laborWeeks'), []);
+});
+
+test('people-level detail is kept for the latest past week and the weeks ahead; totals for every week', () => {
+  const a = app();
+  a.commitLaborUpload(past, 'labor.csv', { 'Pop-up Kiosk': '' });
+  const before = a.getLaborWeek('TST1', WEEK).report;
+  same([before.detailKept, before.people.otTotals.hrs], [true, 12.5]);
+  const NEXT = '2026-11-09', AHEAD = '2099-01-05';
+  a.commitLaborUpload(S.laborCsv(NEXT, [S.sampleGrill()]), 'labor2.csv');
+  a.commitLaborUpload(S.laborCsv(AHEAD, [S.asSchedule(S.sampleGrill())]), 'schedule.csv');
+  const kept = {};
+  rows(a, 'laborItems').forEach(r => { kept[r[1] + ' ' + r[0]] = true; });
+  same(Object.keys(kept).sort(), ['TST1 ' + NEXT, 'TST1 ' + AHEAD, 'TST2 ' + WEEK], 'TST1\'s older week is dropped; TST2\'s only week is its latest');
+  same(rows(a, 'laborWeeks').length, 4, 'every week\'s sales and labor are kept');
+  same(rows(a, 'laborJobs').filter(r => r[0] === WEEK && r[1] === 'TST1').length, 6, 'and its job codes');
+  const old = a.getLaborWeek('TST1', WEEK).report;
+  same([old.detailKept, old.groups.map(x => x.actPay), old.jobs.length, old.people.off.list.length],
+    [false, before.groups.map(x => x.actPay), before.jobs.length, 0], 'totals and job codes as before; no people');
+  same(old.people.otTotals.hrs, 12.5, 'overtime from the job codes');
+  same(a.getLaborDashboard().rows.filter(r => r.property === 'TST1').map(r => r.week), [AHEAD, NEXT, WEEK]);
+  // Monthly Facts: two past weeks of November for TST1; the schedule week is not counted.
+  const f = a.readFacts_(a.dataSpreadsheet_()).filter(x => x.property === 'TST1' && x.period === '2026-11')[0];
+  same(f.labDays, 14);
 });
 
 test('remove a week', () => {
