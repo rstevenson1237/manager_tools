@@ -9,8 +9,6 @@
  *     actuals: { [prop]: { [period 'YYYY-MM']: { stage, asOf, lines: { [key]: line } } } },
  *     detail:  { [prop]: { [period]: [{ category, code, name, amount }] } },
  *     budgets: { [prop]: { [year]: { lines: {key: number[12]}, gl: {code: {name, months}}, daily } } },
- *     tags:    { [prop]: { [period]: { [key]: { tag: 'timing', note } } } },
- *     notes:   { [prop]: { [period]: 'text' } },
  *     rules:   see DEFAULT_RULES
  *   }
  *   A line is { key, name, section, kind, amount, pct } where kind is
@@ -26,8 +24,7 @@
  * FLAG RULE (cost categories in sections 5000–8000, incl. 9100 Mgmt Fee)
  *   A category is flagged when it is worse than budget by minDollar AND
  *   minPct, or when its % of net sales is above its normal range (the last 12
- *   months on file, dropping the highest and lowest and any month the manager
- *   tagged as timing). Each flag is then labelled:
+ *   months on file, dropping the highest and lowest). Each flag is then labelled:
  *     trend  the two months before were also over (together) → a real problem
  *     spike  the months before were fine → one month, often timing / accrual
  *     new    the line was about zero for the past year and now recurs
@@ -244,10 +241,6 @@ function budgetGl_(store, prop, period, code) {
   if (!by || !by.gl[code]) return null;
   return by.gl[code].months[Number(period.slice(5, 7)) - 1];
 }
-function tagOf_(store, prop, period, key) {
-  const t = store.tags[prop] && store.tags[prop][period] && store.tags[prop][period][key];
-  return t || null;
-}
 function pctOf_(amount, net) { return net ? amount / net * 100 : null; }
 function median_(xs) {
   const s = xs.slice().sort(function (a, b) { return a - b; });
@@ -367,7 +360,7 @@ function buildPeriodReport_(store, prop, period) {
       budget: b, budgetPct: b == null ? null : pctOf_(b, budBase),
       varBudget: b == null ? null : dir * (act - b),
       ly: ly, lyPct: ly == null ? null : pctOf_(ly, lyBase), varLy: ly == null ? null : dir * (act - ly),
-      three: null, ytd: null, flag: null, missing: null, tag: tagOf_(store, prop, period, key)
+      three: null, ytd: null, flag: null, missing: null
     };
     if (has3) {
       const a3 = sumOver(p3, function (p) { return amountOf_(store, prop, p, key); });
@@ -391,7 +384,6 @@ function buildPeriodReport_(store, prop, period) {
         : monthFlag_(store, rules, prop, period, meta, row, net, prior12, has3, p3);
       if (f) {
         f.drivers = driversFor_(store, rules, prop, period, key);
-        f.tagged = !!(row.tag && row.tag.tag === 'timing');
         row.flag = f;
         flags.push(Object.assign({ key: key, name: meta.name, actual: act, budget: b, pct: row.pct }, f));
       }
@@ -400,7 +392,7 @@ function buildPeriodReport_(store, prop, period) {
   });
 
   flags.sort(function (a, b) {
-    return (a.tagged - b.tagged) || ((b.overBy || 0) - (a.overBy || 0));
+    return (b.overBy || 0) - (a.overBy || 0);
   });
 
   const get = function (k) { return rows.filter(function (x) { return x.key === k; })[0] || null; };
@@ -427,8 +419,7 @@ function buildPeriodReport_(store, prop, period) {
     kpis: summary.kpis,
     rows: rows,
     flags: flags,
-    missing: missing,
-    note: (store.notes[prop] && store.notes[prop][period]) || ''
+    missing: missing
   };
 }
 
@@ -468,8 +459,6 @@ function isOver_(rules, actual, budget) {
 function normalRange_(store, prop, period, key, prior12) {
   const pcts = [];
   prior12.forEach(function (p) {
-    const t = tagOf_(store, prop, p, key);
-    if (t && t.tag === 'timing') return;
     const n = pctBase_(key, function (k) { return amountOf_(store, prop, p, k); });
     if (!n) return;
     pcts.push(amountOf_(store, prop, p, key) / n * 100);
@@ -606,7 +595,7 @@ function worstStage_(stages) {
  * budget over the same months, last year over the same months a year
  * earlier (only when every one of them is on file). A month-to-date upload
  * in the window cuts that month's budget and last year to the same share of
- * the month, as the monthly report does. Flags, missing lines and notes
+ * the month, as the monthly report does. Flags and missing lines
  * belong to single months, so they are left out of these totals.
  */
 function buildGroupedReport_(store, prop, period, grouping) {
@@ -665,7 +654,7 @@ function buildGroupedReport_(store, prop, period, grouping) {
       budget: b, budgetPct: b == null ? null : pctOf_(b, budBase),
       varBudget: b == null ? null : dir * (act - b),
       ly: ly, lyPct: ly == null ? null : pctOf_(ly, lyBase), varLy: ly == null ? null : dir * (act - ly),
-      three: null, ytd: null, flag: null, missing: null, tag: null
+      three: null, ytd: null, flag: null, missing: null
     };
   });
 
@@ -691,8 +680,7 @@ function buildGroupedReport_(store, prop, period, grouping) {
     kpis: summary.kpis,
     rows: rows,
     flags: [],
-    missing: [],
-    note: ''
+    missing: []
   };
 }
 
@@ -767,7 +755,7 @@ function buildPortfolio_(store, period, grouping) {
       budgetOi: v('OPERATING_INCOME', 'budget'), varBudgetOi: v('OPERATING_INCOME', 'varBudget'),
       lyOi: v('OPERATING_INCOME', 'ly'), varLyOi: v('OPERATING_INCOME', 'varLy'),
       prevOiPct: groupedOiPct_(store, p.code, priorGroupingPeriod_(period, grouping), grouping),
-      flags: r.flags.filter(function (f) { return !f.tagged; }).length,
+      flags: r.flags.length,
       missing: r.missing.length,
       ifMissingPosted: r.headline.ifMissingPosted
     };
@@ -796,87 +784,4 @@ function buildPortfolio_(store, period, grouping) {
   };
 }
 
-/* ----------------------------------------------------------------- trends */
-
-const RATIO_KEYS = {
-  OI_PCT: { label: 'Operating income %', num: ['OPERATING_INCOME'] },
-  PRIME_PCT: { label: 'Prime cost %', num: ['TOTAL_5000', 'TOTAL_6000'] },
-  LABOR_PCT: { label: 'Labor %', num: ['TOTAL_6000'] },
-  COS_PCT: { label: 'Cost of sales %', num: ['TOTAL_5000'] },
-  EXP_PCT: { label: 'Expenses (7000) %', num: ['TOTAL_7000'] }
-};
-
-/** Value of a line or ratio for one property-month (actual or budget). */
-function seriesValue_(store, prop, period, key, source) {
-  const get = function (k) {
-    if (source === 'budget') { const b = budgetMonth_(store, prop, period); return b && k in b ? b[k] : null; }
-    return amountOf_(store, prop, period, k);
-  };
-  const ratio = RATIO_KEYS[key];
-  if (!ratio) return get(key);
-  const net = get('NET_SALES');
-  if (!net) return null;
-  let s = 0;
-  for (let i = 0; i < ratio.num.length; i++) { const v = get(ratio.num[i]); if (v == null) return null; s += v; }
-  return s / net * 100;
-}
-
-/**
- * Monthly series for one property (or 'ALL' properties added together) and
- * one line or ratio, for the `months` months ending at `endPeriod`.
- */
-function buildTrend_(store, prop, key, endPeriod, months) {
-  const props = prop === 'ALL'
-    ? store.properties.filter(function (p) { return p.active !== false; }).map(function (p) { return p.code; })
-    : [prop];
-  const ratio = RATIO_KEYS[key];
-  const points = [];
-  for (let i = months - 1; i >= 0; i--) {
-    const period = periodAdd_(endPeriod, -i);
-    const point = { period: period, actual: null, budget: null, stage: null, properties: 0 };
-    if (props.length === 1) {
-      const m = monthOnFile_(store, props[0], period);
-      if (m) { point.actual = seriesValue_(store, props[0], period, key, 'actual'); point.stage = m.stage; point.properties = 1; }
-      point.budget = seriesValue_(store, props[0], period, key, 'budget');
-    } else {
-      // Add amounts across properties, then take ratios of the sums.
-      // Budget is only shown when every property reporting that month has one,
-      // so a partial budget never sits against a full-portfolio actual.
-      const reporting = props.filter(function (pc) { return monthOnFile_(store, pc, period); });
-      const sum = function (k, source) {
-        let s = 0, n = 0;
-        if (source === 'budget') {
-          if (!reporting.length) return null;
-          for (let j = 0; j < reporting.length; j++) {
-            const b = budgetMonth_(store, reporting[j], period);
-            if (!b) return null;
-            s += b[k] || 0; n++;
-          }
-          return { s: s, n: n };
-        }
-        reporting.forEach(function (pc) {
-          const v = amountOf_(store, pc, period, k);
-          if (v != null) { s += v; n++; }
-        });
-        return n ? { s: s, n: n } : null;
-      };
-      const val = function (source) {
-        if (!ratio) { const x = sum(key, source); return x ? x : null; }
-        const n = sum('NET_SALES', source);
-        if (!n || !n.s) return null;
-        let s = 0;
-        for (let j = 0; j < ratio.num.length; j++) { const x = sum(ratio.num[j], source); s += x ? x.s : 0; }
-        return { s: s / n.s * 100, n: n.n };
-      };
-      const a = val('actual'), b = val('budget');
-      if (a) { point.actual = a.s; point.properties = a.n; }
-      if (b) point.budget = b.s;
-      const stages = props.map(function (pc) { const m = monthOnFile_(store, pc, period); return m ? m.stage : null; }).filter(Boolean);
-      point.stage = stages.indexOf('mtd') !== -1 ? 'mtd' : (stages.indexOf('preliminary') !== -1 ? 'preliminary' : (stages.length ? 'settled' : null));
-    }
-    const lyPoint = periodAdd_(period, -12);
-    point.ly = props.length === 1 ? (monthOnFile_(store, props[0], lyPoint) ? seriesValue_(store, props[0], lyPoint, key, 'actual') : null) : null;
-    points.push(point);
-  }
-  return { property: prop, key: key, label: ratio ? ratio.label : (SUBTOTAL_NAMES[key] || key), isPct: !!ratio, points: points };
-}
+/* Trends are built from Monthly Facts: see Facts.gs. */

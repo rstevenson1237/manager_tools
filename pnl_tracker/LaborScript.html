@@ -27,10 +27,8 @@
       };
     },
     computed: {
-      labIsAdmin() { return !!this.boot.isAdmin; },
       labSubViews() {
-        const v = [{ key: 'dashboard', label: 'Dashboard' }, { key: 'week', label: 'Week' }, { key: 'codes', label: 'Job codes' }];
-        return this.labIsAdmin ? v.concat([{ key: 'upload', label: 'Upload' }]) : v;
+        return [{ key: 'dashboard', label: 'Dashboard' }, { key: 'week', label: 'Week' }, { key: 'codes', label: 'Job codes' }, { key: 'upload', label: 'Upload' }];
       },
       labAllRows() { return this.lab.dash ? this.lab.dash.rows : []; },
       labProps() {

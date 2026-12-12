@@ -18,6 +18,14 @@
  * holds at the time of the export. Schedules rarely change once finalised a
  * week or two ahead, so no earlier version is kept.
  *
+ * WHAT IS KEPT. Every week's sales, hours and pay (Labor Weeks) and its job
+ * code totals (Labor Jobs, so FOH / BOH / management follow) are kept for
+ * good: the dashboard and the monthly facts use them. The people-level
+ * analysis (Labor Items: off the schedule, overtime, the managers' schedule,
+ * the days) is kept only for the current and future weeks and, per property,
+ * the latest past week (laborItemWeeksToKeep_). An older week's report shows
+ * its totals and job codes only.
+ *
  * GROUPS. Every job code belongs to one group:
  *   FOH   front of house, hourly
  *   BOH   back of house, hourly
@@ -307,6 +315,23 @@ function laborItemRows_(week, property, a) {
   return rows;
 }
 
+/**
+ * Which property-weeks keep their Labor Items: every week not over yet
+ * (ending on or after `today`), and per property the latest week that is.
+ * @param {Array} rows  Labor Items rows ([week, property, …])
+ * @return {{ 'property|week': true }}
+ */
+function laborItemWeeksToKeep_(rows, today) {
+  const keep = {}, latestPast = {};
+  rows.forEach(function (r) {
+    const week = laborDate_(r[0]), prop = String(r[1]);
+    if (laborAddDays_(week, 6) >= today) keep[prop + '|' + week] = true;
+    else if (!latestPast[prop] || week > latestPast[prop]) latestPast[prop] = week;
+  });
+  Object.keys(latestPast).forEach(function (p) { keep[p + '|' + latestPast[p]] = true; });
+  return keep;
+}
+
 /** The week's analysis back from its Labor Items rows (the shape laborAnalyzeWeek_ returns, without the job extras). */
 function laborAnalysisFromRows_(rows) {
   const detail = function (r) { try { return JSON.parse(String(r[10] || '{}')); } catch (e) { return {}; } };
@@ -556,6 +581,15 @@ function buildLaborWeekReport_(ctx) {
   const rules = Object.assign({}, LABOR_RULES, ctx.rules || {});
   const w = ctx.week, groupOf = ctx.groupOf;
   const an = ctx.analysis || laborAnalyzeWeek_(ctx.shifts || [], groupOf, rules, w.stage, w.week);
+  // An older week keeps its totals and job codes, not the people: overtime comes from the job codes.
+  const detailKept = ctx.detailKept !== false;
+  if (!detailKept) {
+    an.people.otTotals = (ctx.jobs || []).reduce(function (t, j) {
+      if (groupOf(j.job) === 'FOH' || groupOf(j.job) === 'BOH') { t.hrs += j.totals.ot; t.premium += (j.extra && j.extra.otPremium) || 0; }
+      return t;
+    }, { hrs: 0, premium: 0, scheduledHrs: 0 });
+    Object.keys(an.people.otTotals).forEach(function (k) { an.people.otTotals[k] = laborRound_(an.people.otTotals[k]); });
+  }
   const stage = w.stage;
   const hasActuals = stage !== 'schedule';
   const dates = laborWeekDates_(w.week);
@@ -633,7 +667,7 @@ function buildLaborWeekReport_(ctx) {
     people: people, rules: rules, recentWeeks: recent.length });
 
   return {
-    property: w.property, location: w.location, week: w.week, end: w.end, dates: dates, stage: stage,
+    property: w.property, location: w.location, week: w.week, end: w.end, dates: dates, stage: stage, detailKept: detailKept,
     uploadedAt: w.uploadedAt, uploadedBy: w.uploadedBy, file: w.file,
     sales: Object.assign({}, sales, {
       vsForecastPct: sales.net && sales.forecast ? (sales.net / sales.forecast - 1) * 100 : null,

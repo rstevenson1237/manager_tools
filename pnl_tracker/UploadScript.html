@@ -7,7 +7,7 @@
       return {
         pnl: { stage: null, fileName: '', text: null, asOf: today(), preview: null, error: '' },
         budget: { stage: null, mode: 'xlsx', fileName: '', base64: null, sheetId: '', year: null, property: '', preview: null, error: '' },
-        settings: { open: false, draft: null, error: '', newViewer: '', newAdmin: '', newReviewer: '', globalAdmins: null, minPctWhole: 10 }
+        settings: { open: false, draft: null, error: '', newAdmin: '', globalAdmins: null, minPctWhole: 10 }
       };
     },
     computed: {
@@ -86,31 +86,18 @@
 
       /* ---------- settings ---------- */
       async openSettings() {
-        this.settings = { open: true, draft: null, error: '', newViewer: '', newAdmin: '', newReviewer: '', globalAdmins: null, minPctWhole: 10 };
+        this.settings = { open: true, draft: null, error: '', newAdmin: '', globalAdmins: null, minPctWhole: 10 };
         try {
           const s = await gas('getSettings');
           this.settings.draft = s; this.settings.minPctWhole = Math.round(s.rules.minPct * 100);
           try { this.settings.globalAdmins = await gas('getGlobalAdmins'); } catch (e) { this.settings.globalAdmins = null; }
         } catch (err) { this.settings.error = err.message; }
       },
-      addViewer() {
-        const e = this.settings.newViewer.trim();
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) { this.settings.error = 'Enter a valid email address.'; return; }
-        if (!this.settings.draft.viewers.some(x => x.toLowerCase() === e.toLowerCase())) this.settings.draft.viewers.push(e);
-        this.settings.newViewer = ''; this.settings.error = '';
-      },
       async saveSettings() {
         const payload = JSON.parse(JSON.stringify(this.settings.draft));
         payload.rules.minPct = (Number(this.settings.minPctWhole) || 0) / 100;
         try { await gas('saveSettings', payload); this.settings.open = false; this.toast('Settings saved.', 'success'); await this.loadBoot(false); this.go(this.view); }
         catch (err) { this.settings.error = err.message; }
-      },
-      addReviewer() {
-        const e = this.settings.newReviewer.trim();
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) { this.settings.error = 'Enter a valid email address.'; return; }
-        const list = this.settings.draft.inventory.reviewers;
-        if (!list.some(x => x.toLowerCase() === e.toLowerCase())) list.push(e);
-        this.settings.newReviewer = ''; this.settings.error = '';
       },
       addGlobalAdmin() {
         const e = this.settings.newAdmin.trim();

@@ -5,12 +5,6 @@
     <div v-if="settings.error" class="banner warn">{{ settings.error }}</div>
     <template v-if="settings.draft">
       <section>
-        <h3 style="margin:0 0 6px;font-size:14px">Viewers</h3>
-        <p class="muted" style="margin:0 0 6px">Accounts that can see every report, read-only. Administrators are the global admin list.</p>
-        <ul class="chip-list"><li v-for="e in settings.draft.viewers" :key="e">{{ e }}<button @click="settings.draft.viewers = settings.draft.viewers.filter(x => x !== e)" :aria-label="'Remove ' + e">×</button></li></ul>
-        <div class="controls" style="margin-top:6px"><input type="email" v-model="settings.newViewer" placeholder="name@company.com" style="flex:1" @keydown.enter.prevent="addViewer"><button class="ghost" @click="addViewer">Add</button></div>
-      </section>
-      <section>
         <h3 style="margin:0 0 6px;font-size:14px">Properties</h3>
         <table><thead><tr><th>Code</th><th style="text-align:left">Name</th><th>Show</th></tr></thead>
           <tbody><tr v-for="p in settings.draft.properties" :key="p.code"><td>{{ p.code }}</td>
@@ -27,14 +21,9 @@
           <div class="field"><label for="r5">Days after month end to settle</label><input id="r5" type="number" v-model.number="settings.draft.rules.settleDays"></div>
         </div>
       </section>
-      <section>
-        <h3 style="margin:0 0 6px;font-size:14px">Inventory reviewers</h3>
-        <p class="muted" style="margin:0 0 6px">Can upload inventory counts for the regional check (typically the regional manager). A reviewer who is not also a viewer sees the Inventory tab only, without P&amp;L figures.</p>
-        <ul class="chip-list"><li v-for="e in settings.draft.inventory.reviewers" :key="e">{{ e }}<button @click="settings.draft.inventory.reviewers = settings.draft.inventory.reviewers.filter(x => x !== e)" :aria-label="'Remove ' + e">×</button></li></ul>
-        <div class="controls" style="margin-top:6px"><input type="email" v-model="settings.newReviewer" placeholder="name@company.com" style="flex:1" @keydown.enter.prevent="addReviewer"><button class="ghost" @click="addReviewer">Add</button></div>
-      </section>
       <section v-if="settings.globalAdmins">
         <h3 style="margin:0 0 6px;font-size:14px">Global admins</h3>
+        <p class="muted" style="margin:0 0 6px">The only accounts that can open the P&amp;L Tracker. The list is shared with the sibling apps.</p>
         <ul class="chip-list"><li v-for="e in settings.globalAdmins" :key="e">{{ e }}<button @click="removeGlobalAdmin(e)" :aria-label="'Remove ' + e">×</button></li></ul>
         <div class="controls" style="margin-top:6px"><input type="email" v-model="settings.newAdmin" placeholder="name@company.com" style="flex:1"><button class="ghost" @click="addGlobalAdmin">Add</button>
           <button class="ghost" @click="saveGlobalAdmins">Save admins</button></div>

@@ -7,7 +7,8 @@
  * what is already stored.
  *
  * P&L CSV (monthly side-by-side or trailing 12): each month × property in the
- * file replaces that month × property in Actuals and Detail. The stage of
+ * file replaces that month × property in Actuals and Detail (Detail is kept
+ * sorted by property, so one property can be read on its own). The stage of
  * each month (month to date / preliminary / settled) comes from the "data
  * through" date the manager confirms in the preview.
  *
@@ -23,7 +24,7 @@
 /** Admin. What a P&L CSV holds and what saving it would change. */
 function previewPnlUpload(csvText, fileName, asOf) {
   const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
+  requireAdmin_();
   asOf = checkAsOf_(asOf);
   const parsed = parsePnlRows_(Utilities.parseCsv(String(csvText || '')));
   const config = readConfig_(ss);
@@ -57,7 +58,7 @@ function previewPnlUpload(csvText, fileName, asOf) {
   // Recurring lines with nothing this time, for the newest month per property.
   const merged = rowsToStore_({
     actuals: withoutMonths_(readDataRows_(ss, 'actuals'), built.months).concat(built.actuals),
-    detail: [], budget: readDataRows_(ss, 'budget'), tags: readDataRows_(ss, 'tags')
+    detail: [], budget: readDataRows_(ss, 'budget')
   }, store.properties.slice(), config.rules);
   const newest = {};
   built.months.forEach(function (m) { if (!newest[m.property] || m.period > newest[m.property].period) newest[m.property] = m; });
@@ -100,7 +101,7 @@ function previewPnlUpload(csvText, fileName, asOf) {
 /** Admin. Save a P&L CSV. Refuses a file whose totals do not add up. */
 function commitPnlUpload(csvText, fileName, asOf) {
   const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
+  requireAdmin_();
   asOf = checkAsOf_(asOf);
   const parsed = parsePnlRows_(Utilities.parseCsv(String(csvText || '')));
   const problems = [];
@@ -123,7 +124,7 @@ function commitPnlUpload(csvText, fileName, asOf) {
   catch (e) { throw new Error('Another upload is being saved. Try again in a moment.'); }
   try {
     writeDataRows_(ss, 'actuals', withoutMonths_(readDataRows_(ss, 'actuals'), built.months).concat(built.actuals));
-    writeDataRows_(ss, 'detail', withoutMonths_(readDataRows_(ss, 'detail'), built.months).concat(built.detail));
+    writeDataRows_(ss, 'detail', withoutMonths_(readDataRows_(ss, 'detail'), built.months).concat(built.detail).sort(byPropertyThenPeriod_));
     const props = {};
     built.months.forEach(function (m) { props[m.property] = m.propertyName; });
     registerProperties_(ss, Object.keys(props).map(function (c) { return { code: c, name: props[c] }; }));
@@ -131,6 +132,7 @@ function commitPnlUpload(csvText, fileName, asOf) {
     appendDataRow_(ss, 'uploads', [uploadId, new Date().toISOString(), currentUserEmail_(), String(fileName || ''),
       parsed.format, parsed.detailed ? 'yes' : 'no', periods.join(', '), Object.keys(props).join(', '),
       built.actuals.length + built.detail.length, '']);
+    refreshFacts_(ss);
     SpreadsheetApp.flush();
     return safe_({ uploadId: uploadId, months: built.months.length, rows: built.actuals.length + built.detail.length,
       periods: periods, latest: periods[periods.length - 1] });
@@ -142,7 +144,7 @@ function commitPnlUpload(csvText, fileName, asOf) {
 /** Admin. Read a budget (xlsx as base64, or a Google Sheet ID) and report what it holds. */
 function previewBudgetUpload(request) {
   const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
+  requireAdmin_();
   request = request || {};
   const yearHint = Number(request.year) || null;
   let budget, sourceLabel;
@@ -165,7 +167,7 @@ function previewBudgetUpload(request) {
   const token = Utilities.getUuid();
   CacheService.getScriptCache().put('budget:' + token, JSON.stringify(budget), 1800);
 
-  const store = loadStore_(ss, { skipDetail: true });
+  const store = loadStore_(ss);
   const suggestion = suggestProperty_(store.properties, sourceLabel + ' ' + (budget.nameCell || ''));
   const lines = Object.keys(budget.lines).map(function (k) {
     const spec = BUDGET_LINE_MAP.filter(function (s) { return s.key === k; })[0];
@@ -187,7 +189,7 @@ function previewBudgetUpload(request) {
 /** Admin. Save the previewed budget for a property and year. */
 function commitBudgetUpload(token, property, year) {
   const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
+  requireAdmin_();
   const raw = CacheService.getScriptCache().get('budget:' + token);
   if (!raw) throw new Error('This preview has expired. Choose the budget again.');
   const budget = JSON.parse(raw);
@@ -206,6 +208,7 @@ function commitBudgetUpload(token, property, year) {
     appendDataRow_(ss, 'uploads', [Utilities.getUuid().slice(0, 8), new Date().toISOString(), currentUserEmail_(), '',
       'budget', '', String(budget.year), property, rows.length, '']);
     CacheService.getScriptCache().remove('budget:' + token);
+    refreshFacts_(ss);
     return safe_({ property: property, year: budget.year, rows: rows.length, status: budgetStatus_(budget.year, today_()) });
   } finally {
     lock.releaseLock();

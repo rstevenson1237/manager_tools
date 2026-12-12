@@ -10,6 +10,8 @@
  * app expects for its plain-text columns.
  */
 (function (root) {
+  const stats = { reads: 0 };     // getValues calls, so tests can tell a cached read from a sheet read
+
   function makeSheet(name) {
     let data = [];       // rows of values; '' for empty
     let hidden = false;
@@ -36,6 +38,7 @@
         const r0 = row - 1, c0 = col - 1;
         const range = {
           getValues: function () {
+            stats.reads++;
             const out = [];
             for (let i = 0; i < nRows; i++) { const r = []; for (let j = 0; j < nCols; j++) r.push(cell(r0 + i, c0 + j)); out.push(r); }
             return out;
@@ -105,6 +108,32 @@
     return rows;
   }
 
+  /** Strings ⇄ bytes (UTF-8), and a blob holding bytes. gzip is a no-op stand-in: the app only round-trips it. */
+  function utf8Bytes(text) { return Array.prototype.slice.call(new TextEncoder().encode(String(text))); }
+  function utf8Text(bytes) { return new TextDecoder().decode(new Uint8Array(bytes.map(function (b) { return b & 255; }))); }
+  function makeBlob(data, type) {
+    const bytes = typeof data === 'string' ? utf8Bytes(data) : data.slice();
+    let contentType = type || null;
+    return {
+      getBytes: function () { return bytes.slice(); },
+      getDataAsString: function () { return utf8Text(bytes); },
+      getContentType: function () { return contentType; },
+      setContentType: function (t) { contentType = t; return this; }
+    };
+  }
+  function base64Encode(data) {
+    const bytes = typeof data === 'string' ? utf8Bytes(data) : data;
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i] & 255);
+    return btoa(bin);
+  }
+  function base64Decode(text) {
+    const bin = atob(String(text));
+    const out = [];
+    for (let i = 0; i < bin.length; i++) out.push(bin.charCodeAt(i));
+    return out;
+  }
+
   /**
    * Install the services on `g` (a global object or a vm context).
    * @param {{ user?: string }} opts  the signed-in account; change later with g.__setUser(email)
@@ -117,6 +146,8 @@
     const props = {};
     const cache = {};
     g.__setUser = function (email) { user = email; };
+    g.__stats = stats;
+    g.__cache = cache;
     g.__spreadsheets = spreadsheets;
     g.SpreadsheetApp = {
       create: function () { const id = 'ss' + (Object.keys(spreadsheets).length + 1); spreadsheets[id] = makeSpreadsheet(id); return spreadsheets[id]; },
@@ -131,16 +162,29 @@
     g.Utilities = {
       parseCsv: parseCsv,
       getUuid: function () { uuid++; return ('00000000' + uuid.toString(16)).slice(-8) + '-mock'; },
+      newBlob: function (data, type) { return makeBlob(data, type); },
+      gzip: function (blob) { return makeBlob(blob.getBytes(), 'application/x-gzip'); },
+      ungzip: function (blob) { return makeBlob(blob.getBytes(), null); },
+      base64Encode: base64Encode,
+      base64Decode: base64Decode,
       formatDate: function (d) {
         const p = function (n) { return String(n).padStart(2, '0'); };
         return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
       }
     };
     g.PropertiesService = { getScriptProperties: function () {
-      return { getProperty: function (k) { return props[k] == null ? null : props[k]; }, setProperty: function (k, v) { props[k] = String(v); } };
+      return { getProperty: function (k) { return props[k] == null ? null : props[k]; }, setProperty: function (k, v) { props[k] = String(v); },
+        getProperties: function () { return Object.assign({}, props); } };
     } };
     g.CacheService = { getScriptCache: function () {
-      return { get: function (k) { return cache[k] || null; }, put: function (k, v) { cache[k] = v; }, remove: function (k) { delete cache[k]; } };
+      return {
+        get: function (k) { return cache[k] == null ? null : cache[k]; },
+        put: function (k, v) { cache[k] = String(v); },
+        remove: function (k) { delete cache[k]; },
+        putAll: function (values) { Object.keys(values).forEach(function (k) { cache[k] = String(values[k]); }); },
+        getAll: function (keys) { const out = {}; keys.forEach(function (k) { if (cache[k] != null) out[k] = cache[k]; }); return out; },
+        removeAll: function (keys) { keys.forEach(function (k) { delete cache[k]; }); }
+      };
     } };
     g.DriveApp = { getFileById: function () { return { getParents: function () { return { hasNext: function () { return false; } }; }, moveTo: function () {} }; } };
     g.ScriptApp = { getScriptId: function () { return 'script'; } };

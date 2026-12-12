@@ -13,12 +13,12 @@
         </select></div>
     </div>
     <div class="controls">
-      <button v-if="boot.isAdmin" class="ghost" @click="go('upload')">Upload a new version</button>
+      <button class="ghost" @click="go('upload')">Upload a new version</button>
       <button v-if="budgetQs" @click="qsCopy(budgetQs)">Copy the questions ({{ qsPickedItems(budgetQs).length }})</button>
       <button class="ghost" @click="printPage" :disabled="!review">Print / save as PDF</button>
     </div>
   </div>
-  <div v-if="!budgetProperties.length" class="empty">No budgets on file yet.<template v-if="boot.isAdmin"> Upload one in <button class="link" @click="go('upload')">Upload &amp; settings</button>.</template></div>
+  <div v-if="!budgetProperties.length" class="empty">No budgets on file yet. Upload one in <button class="link" @click="go('upload')">Upload &amp; settings</button>.</div>
   <div v-if="loading.review" class="muted"><span class="spin"></span>Loading…</div>
   <div v-else-if="reviewError" class="banner warn">{{ reviewError }}</div>
   <template v-if="review && !loading.review">

@@ -257,14 +257,12 @@ console.log('Labor: endpoints (against the Apps Script stand-in)');
 function app(user) {
   const ctx = vm.createContext({ console: console, Math: Math, JSON: JSON, Date: Date });
   mock.installGasMock(ctx, { user: 'robert.stevenson@atlasrestaurantgroup.com' });
-  ['Parse.gs', 'Budget.gs', 'Analysis.gs', 'Store.gs', 'Review.gs', 'InventoryRules.gs', 'InventoryCheck.gs', 'Labor.gs', 'Code.gs', 'Import.gs', 'InventoryApi.gs', 'LaborApi.gs']
+  h.APP_FILES
     .forEach(f => vm.runInContext(fs.readFileSync(path.join(h.ROOT, f), 'utf8'), ctx, { filename: f }));
   ctx.setup();
   const ss = ctx.dataSpreadsheet_();
   const cfg = ctx.readConfig_(ss);
   cfg.properties = [{ code: 'TST1', name: 'Sample Grill', active: true }, { code: 'TST2', name: 'Harbor House', active: true }];
-  cfg.viewers = ['viewer@example.com'];
-  cfg.inventory.reviewers = ['rm@example.com'];
   ctx.writeConfig_(ss, cfg);
   if (user) ctx.__setUser(user);
   return ctx;
@@ -366,6 +364,29 @@ test('a file that does not add up is not saved; two locations cannot share a pro
   same(rows(a, 'laborWeeks'), []);
 });
 
+test('people-level detail is kept for the latest past week and the weeks ahead; totals for every week', () => {
+  const a = app();
+  a.commitLaborUpload(past, 'labor.csv', { 'Pop-up Kiosk': '' });
+  const before = a.getLaborWeek('TST1', WEEK).report;
+  same([before.detailKept, before.people.otTotals.hrs], [true, 12.5]);
+  const NEXT = '2026-11-09', AHEAD = '2099-01-05';
+  a.commitLaborUpload(S.laborCsv(NEXT, [S.sampleGrill()]), 'labor2.csv');
+  a.commitLaborUpload(S.laborCsv(AHEAD, [S.asSchedule(S.sampleGrill())]), 'schedule.csv');
+  const kept = {};
+  rows(a, 'laborItems').forEach(r => { kept[r[1] + ' ' + r[0]] = true; });
+  same(Object.keys(kept).sort(), ['TST1 ' + NEXT, 'TST1 ' + AHEAD, 'TST2 ' + WEEK], 'TST1\'s older week is dropped; TST2\'s only week is its latest');
+  same(rows(a, 'laborWeeks').length, 4, 'every week\'s sales and labor are kept');
+  same(rows(a, 'laborJobs').filter(r => r[0] === WEEK && r[1] === 'TST1').length, 6, 'and its job codes');
+  const old = a.getLaborWeek('TST1', WEEK).report;
+  same([old.detailKept, old.groups.map(x => x.actPay), old.jobs.length, old.people.off.list.length],
+    [false, before.groups.map(x => x.actPay), before.jobs.length, 0], 'totals and job codes as before; no people');
+  same(old.people.otTotals.hrs, 12.5, 'overtime from the job codes');
+  same(a.getLaborDashboard().rows.filter(r => r.property === 'TST1').map(r => r.week), [AHEAD, NEXT, WEEK]);
+  // Monthly Facts: two past weeks of November for TST1; the schedule week is not counted.
+  const f = a.readFacts_(a.dataSpreadsheet_()).filter(x => x.property === 'TST1' && x.period === '2026-11')[0];
+  same(f.labDays, 14);
+});
+
 test('remove a week', () => {
   const a = app();
   a.commitLaborUpload(past, 'labor.csv', { 'Pop-up Kiosk': '' });
@@ -373,19 +394,13 @@ test('remove a week', () => {
   same([rows(a, 'laborWeeks').length, rows(a, 'laborJobs').every(r => r[1] === 'TST2'), rows(a, 'laborItems').every(r => r[1] === 'TST2')], [1, true, true]);
 });
 
-test('access: viewers read; only admins upload or change groups; the inventory-only role sees nothing', () => {
+test('access: only admins; anyone else is refused everything', () => {
   const a = app();
   a.commitLaborUpload(past, 'labor.csv', { 'Pop-up Kiosk': '' });
-  a.__setUser('viewer@example.com');
-  same(a.getLaborDashboard().rows.length, 2);
-  assert.ok(a.getLaborWeek('TST2', WEEK).report);
-  assert.throws(() => a.previewLaborUpload(past, 'x.csv'), /Only an administrator/);
-  assert.throws(() => a.saveLaborJobGroups({ Host: 'BOH' }), /Only an administrator/);
-  assert.throws(() => a.removeLaborWeek('TST1', WEEK), /Only an administrator/);
-  a.__setUser('rm@example.com');
-  assert.throws(() => a.getLaborDashboard(), /Inventory tab only/);
   a.__setUser('stranger@example.com');
-  assert.throws(() => a.getLaborDashboard(), /do not have access/);
+  [() => a.getLaborDashboard(), () => a.getLaborWeek('TST2', WEEK), () => a.getLaborJobCodes(), () => a.previewLaborUpload(past, 'x.csv'),
+   () => a.saveLaborJobGroups({ Host: 'BOH' }), () => a.removeLaborWeek('TST1', WEEK)]
+    .forEach(f => assert.throws(f, /do not have access/));
 });
 
 console.log('\n' + passed + ' labor tests passed' + (process.exitCode ? ', some FAILED' : ''));

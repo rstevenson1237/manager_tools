@@ -52,7 +52,6 @@
     .badge.settled{background:var(--brand-soft);color:var(--brand-dark);}
     .badge.trend{background:var(--bad);color:#fff;} .badge.spike{background:#E8E9E6;color:#3D434B;}
     .badge.new{background:#5A3FA0;color:#fff;} .badge.pace{background:#EFEAF8;color:#4B3590;}
-    .badge.timing{background:#E8E9E6;color:#3D434B;border:1px dashed #8A9099;}
     .banner{border-radius:10px;padding:12px 16px;font-size:13px;line-height:1.5;}
     .banner.warn{background:var(--bad-soft);border:1px solid var(--bad-line);color:#4A2A0A;}
     .banner.info{background:var(--brand-soft);border:1px solid #C9D8EE;color:var(--brand-dark);}
@@ -68,7 +67,6 @@
     td.indent{padding-left:20px;}
     td.indent2{padding-left:38px;color:#4A5160;}
     .flag-card{border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:8px;background:#fff;}
-    .flag-card.tagged{opacity:.65;}
     .flag-card .driver{display:flex;justify-content:space-between;gap:10px;font-size:13px;border-top:1px solid #F0F0EC;padding-top:6px;}
     .bar{position:relative;height:22px;background:#F3F4F1;border-radius:4px;min-width:120px;}
     .bar .fill{position:absolute;left:0;top:0;bottom:0;border-radius:4px;}
@@ -156,8 +154,8 @@
   <div v-else-if="!boot.configured" class="empty">
     The P&amp;L Tracker is not set up yet.<br>In the Apps Script editor, run <b>setup()</b> once, then reload this page.
   </div>
-  <div v-else-if="!boot.role" class="empty">
-    You do not have access to the P&amp;L Tracker.<br>Signed in as {{ boot.email || 'an unknown account' }}. Ask an administrator to add you as a viewer.
+  <div v-else-if="!boot.admin" class="empty">
+    You do not have access to the P&amp;L Tracker.<br>Signed in as {{ boot.email || 'an unknown account' }}. Only its administrators can open it.
   </div>
 
   <template v-else>
@@ -166,13 +164,13 @@
       <div class="tabs">
         <button v-for="v in visibleViews" :key="v.key" :class="['tab', { active: view === v.key }]" @click="go(v.key)">{{ v.label }}</button>
       </div>
-      <div class="who">{{ boot.email }}<template v-if="boot.isAdmin"> · admin</template></div>
+      <div class="who">{{ boot.email }}</div>
     </nav>
 
     <main>
       <div v-if="!periods.length && view !== 'upload' && view !== 'inventory' && view !== 'labor' && view !== 'menu'" class="card empty">
         Nothing uploaded yet.
-        <template v-if="boot.isAdmin"><br><br><button @click="go('upload')">Upload a P&amp;L</button></template>
+        <br><br><button @click="go('upload')">Upload a P&amp;L</button>
       </div>
 
 <?!= include('PnlView'); ?>
@@ -204,7 +202,7 @@
     { key: 'inventory', label: 'Inventory' },
     { key: 'labor', label: 'Labor' },
     { key: 'menu', label: 'Menu audit' },
-    { key: 'upload', label: 'Upload & settings', admin: true }
+    { key: 'upload', label: 'Upload & settings' }
   ];
   const HIGHER_BETTER = { NET_SALES: 1, OPERATING_INCOME: 1, OI_PCT: 1 };
   const SECTION_NAMES = { '4000': 'Sales', '5000': 'Cost of sales', '6000': 'Labor', '7000': 'Expenses',
@@ -231,7 +229,7 @@
       return {
         VIEWS, GROUPINGS, LINE_COL_MIN, LINE_COL_MAX,
         grouping: 'month', lineColWidth: storedLineCol(), resizing: false,
-        bootLoading: true, boot: { configured: true, role: null, properties: [], months: {}, budgets: [] },
+        bootLoading: true, boot: { configured: true, admin: false, properties: [], months: {}, budgets: [] },
         view: 'portfolio', period: null, property: null,
         loading: { portfolio: false, report: false, trends: false, review: false },
         toasts: [], toastSeq: 0
@@ -241,8 +239,7 @@
       lineColStyle() { const w = this.lineColWidth + 'px'; return { width: w, minWidth: w, maxWidth: w }; },
       rules() { return this.boot.rules || { minDollar: 2500, minPct: 0.1, settleDays: 15 }; },
       visibleViews() {
-        if (this.boot.inventoryOnly) return VIEWS.filter(v => v.key === 'inventory' || v.key === 'menu');
-        return VIEWS.filter(v => !v.admin || this.boot.isAdmin);
+        return VIEWS;
       },
       activeProperties() { return (this.boot.properties || []).filter(p => p.active !== false); },
       periods() {
@@ -321,11 +318,11 @@
         try {
           this.boot = await gas('getBootstrap');
         } catch (err) {
-          this.boot = { configured: true, role: null, error: err.message };
+          this.boot = { configured: true, admin: false, error: err.message };
           this.toast(err.message, 'error');
         }
         this.bootLoading = false;
-        if (!this.boot.role) return;
+        if (!this.boot.admin) return;
         if (first) {
           google.script.url.getLocation(loc => {
             const q = (loc && loc.parameter) || {};
@@ -333,7 +330,7 @@
             if (GROUPINGS.some(gr => gr.key === q.grouping)) this.grouping = q.grouping;
             this.property = q.property || (this.activeProperties[0] && this.activeProperties[0].code);
             const views = this.visibleViews.map(v => v.key);
-            const fallback = this.boot.inventoryOnly ? 'inventory' : (this.periods.length ? 'portfolio' : (this.boot.isAdmin ? 'upload' : 'portfolio'));
+            const fallback = this.periods.length ? 'portfolio' : 'upload';
             this.go(views.indexOf(q.view) !== -1 ? q.view : fallback);
           });
         } else if (!this.period) {

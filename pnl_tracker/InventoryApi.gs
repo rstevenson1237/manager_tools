@@ -4,32 +4,10 @@
  * file reads and writes the two inventory sheets (Store.gs SHEETS.invChecks /
  * invFlags).
  *
- * WHO CAN DO WHAT (Code.gs roleOf_ / canEditInventory_)
- *   read      admins, viewers, inventory reviewers
- *   upload    admins and inventory reviewers
- *   remove    admins only
- *   P&L figures in the report (days on hand) are left out for the
- *   inventory-only role.
- *
  * UPLOADS. Property + count name + month is one check; uploading it again
  * replaces it (the store fixed things in R365 and the count was exported
  * again). Writes add rows at the end; only a replacement rewrites the sheets.
  ******************************************************************************/
-
-/** ------------------------------------------------------------- access */
-function inventoryAccess_(ss) {
-  const role = roleOf_(ss);
-  if (!role) throw noAccessError_();
-  return { role: role, canEdit: canEditInventory_(ss, role), seesPnl: role === 'admin' || role === 'viewer' };
-}
-function requireInventoryAdmin_(ss) {
-  if (inventoryAccess_(ss).role !== 'admin') throw new Error('Only an administrator can remove inventory checks. You are signed in as ' + currentUserEmail_() + '.');
-}
-function requireInventoryEditor_(ss) {
-  const a = inventoryAccess_(ss);
-  if (!a.canEdit) throw new Error('Only an administrator or an inventory reviewer can upload counts. You are signed in as ' + currentUserEmail_() + '.');
-  return a;
-}
 
 /**
  * Properties a count can belong to: configured ones (every P&L upload
@@ -82,7 +60,7 @@ function inventoryPnlMonth_(ss, property, period) {
 /** Every check on file, newest month first, with what it found. */
 function getInventoryDashboard() {
   const ss = dataSpreadsheet_();
-  const access = inventoryAccess_(ss);
+  requireAdmin_();
   const config = readConfig_(ss);
   const checks = readInventoryChecks_(ss).map(function (c) {
     const out = Object.assign({}, c);
@@ -91,7 +69,6 @@ function getInventoryDashboard() {
     return out;
   });
   return safe_({
-    canEdit: access.canEdit, isAdmin: access.role === 'admin',
     highImpact: INV_RULES.highImpact,
     properties: inventoryProperties_(ss, config),
     checks: checks.sort(function (a, b) { return b.period.localeCompare(a.period) || a.property.localeCompare(b.property) || a.label.localeCompare(b.label); })
@@ -140,7 +117,7 @@ function inventoryUploadPlan_(ss, csvText, fileName, property, period, label) {
  */
 function previewInventoryUpload(csvText, fileName, property, period, label) {
   const ss = dataSpreadsheet_();
-  requireInventoryEditor_(ss);
+  requireAdmin_();
   const plan = inventoryUploadPlan_(ss, csvText, fileName, property, period, label);
   const c = plan.built.check;
   return safe_({
@@ -162,7 +139,7 @@ function previewInventoryUpload(csvText, fileName, property, period, label) {
 /** Inventory editors. Save the check, replacing one for the same property, count name and month. */
 function commitInventoryUpload(csvText, fileName, property, period, label) {
   const ss = dataSpreadsheet_();
-  requireInventoryEditor_(ss);
+  requireAdmin_();
   const lock = LockService.getScriptLock();
   try { lock.waitLock(30000); }
   catch (e) { throw new Error('Another upload is being saved. Try again in a moment.'); }
@@ -185,6 +162,7 @@ function commitInventoryUpload(csvText, fileName, property, period, label) {
     }
     appendDataRow_(ss, 'uploads', [check.id, at, who, check.file, 'inventory', '', check.period, check.property,
       check.items, check.label + (plan.existing ? ' (replaced ' + plan.existing.uploadedAt.slice(0, 10) + ')' : '')]);
+    refreshFacts_(ss);
     SpreadsheetApp.flush();
     return safe_({ countId: check.id, property: check.property, period: check.period, label: check.label,
       items: check.items, picked: check.picked, highImpact: check.highImpact, replaced: !!plan.existing });
@@ -196,7 +174,7 @@ function commitInventoryUpload(csvText, fileName, property, period, label) {
 /** Admin. Remove a check and its flags. */
 function removeInventoryCount(countId) {
   const ss = dataSpreadsheet_();
-  requireInventoryAdmin_(ss);
+  requireAdmin_();
   const id = String(countId);
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
@@ -205,6 +183,7 @@ function removeInventoryCount(countId) {
     if (!rows.some(function (r) { return String(r[0]) === id; })) return { removed: false };
     writeDataRows_(ss, 'invChecks', rows.filter(function (r) { return String(r[0]) !== id; }));
     writeDataRows_(ss, 'invFlags', readDataRows_(ss, 'invFlags').filter(function (r) { return String(r[0]) !== id; }));
+    refreshFacts_(ss);
     return { removed: true };
   } finally {
     lock.releaseLock();
@@ -216,12 +195,12 @@ function removeInventoryCount(countId) {
 /** The check report for a property and month: every count on file for it, compared with the month before. */
 function getInventoryReport(property, period) {
   const ss = dataSpreadsheet_();
-  const access = inventoryAccess_(ss);
+  requireAdmin_();
   property = String(property); period = String(period).slice(0, 7);
   const checks = readInventoryChecks_(ss);
   const mine = checks.filter(function (c) { return c.property === property && c.period === period; })
     .sort(function (a, b) { return a.label.localeCompare(b.label); });
-  if (!mine.length) return safe_({ report: null, canEdit: access.canEdit, isAdmin: access.role === 'admin' });
+  if (!mine.length) return safe_({ report: null });
   const befores = mine.map(function (c) { return checkBefore_(checks, c.property, c.label, c.period); });
   const ids = mine.map(function (c) { return c.id; }).concat(befores.filter(Boolean).map(function (c) { return c.id; }));
   const flags = readInventoryFlags_(ss, ids);
@@ -232,7 +211,7 @@ function getInventoryReport(property, period) {
       const b = befores[i];
       return { check: c, flags: flags[c.id], compare: compareInventoryChecks_(now, b ? { check: b, flags: flags[b.id] } : null) };
     }),
-    pnl: access.seesPnl ? inventoryPnlMonth_(ss, property, period) : null
+    pnl: inventoryPnlMonth_(ss, property, period)
   });
-  return safe_({ report: report, canEdit: access.canEdit, isAdmin: access.role === 'admin' });
+  return safe_({ report: report });
 }

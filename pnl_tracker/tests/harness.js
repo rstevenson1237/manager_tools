@@ -41,4 +41,8 @@ function parseCsv(text) {
   return rows;
 }
 
-module.exports = { loadGs: loadGs, parseCsv: parseCsv, ROOT: ROOT };
+/** Every .gs file of the app, in the order the endpoint tests and the preview load them. */
+const APP_FILES = ['Parse.gs', 'Budget.gs', 'Analysis.gs', 'Store.gs', 'Review.gs', 'InventoryRules.gs', 'InventoryCheck.gs', 'Labor.gs',
+  'MenuAudit.gs', 'Facts.gs', 'Code.gs', 'Import.gs', 'InventoryApi.gs', 'LaborApi.gs', 'MenuAuditApi.gs'];
+
+module.exports = { loadGs: loadGs, parseCsv: parseCsv, ROOT: ROOT, APP_FILES: APP_FILES };
