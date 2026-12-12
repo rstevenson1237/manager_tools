@@ -24,7 +24,7 @@
 /** Admin. What a P&L CSV holds and what saving it would change. */
 function previewPnlUpload(csvText, fileName, asOf) {
   const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
+  requireAdmin_();
   asOf = checkAsOf_(asOf);
   const parsed = parsePnlRows_(Utilities.parseCsv(String(csvText || '')));
   const config = readConfig_(ss);
@@ -58,7 +58,7 @@ function previewPnlUpload(csvText, fileName, asOf) {
   // Recurring lines with nothing this time, for the newest month per property.
   const merged = rowsToStore_({
     actuals: withoutMonths_(readDataRows_(ss, 'actuals'), built.months).concat(built.actuals),
-    detail: [], budget: readDataRows_(ss, 'budget'), tags: readDataRows_(ss, 'tags')
+    detail: [], budget: readDataRows_(ss, 'budget')
   }, store.properties.slice(), config.rules);
   const newest = {};
   built.months.forEach(function (m) { if (!newest[m.property] || m.period > newest[m.property].period) newest[m.property] = m; });
@@ -101,7 +101,7 @@ function previewPnlUpload(csvText, fileName, asOf) {
 /** Admin. Save a P&L CSV. Refuses a file whose totals do not add up. */
 function commitPnlUpload(csvText, fileName, asOf) {
   const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
+  requireAdmin_();
   asOf = checkAsOf_(asOf);
   const parsed = parsePnlRows_(Utilities.parseCsv(String(csvText || '')));
   const problems = [];
@@ -144,7 +144,7 @@ function commitPnlUpload(csvText, fileName, asOf) {
 /** Admin. Read a budget (xlsx as base64, or a Google Sheet ID) and report what it holds. */
 function previewBudgetUpload(request) {
   const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
+  requireAdmin_();
   request = request || {};
   const yearHint = Number(request.year) || null;
   let budget, sourceLabel;
@@ -189,7 +189,7 @@ function previewBudgetUpload(request) {
 /** Admin. Save the previewed budget for a property and year. */
 function commitBudgetUpload(token, property, year) {
   const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
+  requireAdmin_();
   const raw = CacheService.getScriptCache().get('budget:' + token);
   if (!raw) throw new Error('This preview has expired. Choose the budget again.');
   const budget = JSON.parse(raw);

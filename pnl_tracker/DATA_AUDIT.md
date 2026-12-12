@@ -254,7 +254,7 @@ of each view growing with every month of history.
 
 ### Done so far
 
-Items 1–7 are in the code, and Bev Requests is removed (part of item 8). The first call after the update moves the data over
+All eight items are in the code. The first call after the update moves the data over
 (`migrateData_`, in Code.gs). Some details changed from the table above:
 
 | # | As built | Why it differs |
@@ -266,6 +266,7 @@ Items 1–7 are in the code, and Bev Requests is removed (part of item 8). The f
 | 5 | *Monthly Facts*: one row per property-month, 100 columns (the stage and days; actual and budget for 33 P&L keys; 12 labor, 10 inventory and 5 menu audit fields). It is rebuilt in full after every change that touches it, rather than one month at a time. A menu audit change updates only the current month's snapshot, and past snapshots are carried through each rebuild. Trends read nothing else. | A full rebuild takes milliseconds and cannot leave a month stale. The menu audit keeps only today's state, so its past months can only come from the snapshots. |
 | 6 | Labor Items are read by week: the week report reads that week's block, then picks the property. Replacing a week re-sorts the tab by week, then property. **Retention:** Labor Items are kept only for the current week, every week ahead, and each property's latest past week. Labor Weeks and Labor Jobs (sales, hours and pay by job code, so FOH and BOH) are kept for every week. An older week's report shows the totals, groups, job codes and overtime from the job codes, without the people. | New weeks are added at the end, so a week is already one block. The people-level analysis is only acted on for the week just finished and the weeks ahead; the long-term record is Labor Weeks and Labor Jobs, and Monthly Facts. |
 | 7 | Discounts and comps % of gross sales, and about 40 other lines (section 6). In a month to date, dollar lines are projected to a full month from the daily sales budget (or the days of data) and marked as projected; percentages are not projected. *Same store* for All properties. Last year for All properties is shown only where every property in the point had last year. | Projecting keeps the month on the chart and comparable; the tooltip and table still give the figure so far. |
+| 8 | **Clean-up, data layout 4.** The first call after the update deletes the tabs nothing reads: Tags, the six Bev tabs of the first menu audit, Bev Requests, and the first inventory review's four tabs (12 in all; on the export, about 68,000 cells). **Tags are removed:** no manager notes on a month, no "timing / accrual" tags on flags; every flag is a major question, and the normal range uses every month on file except the highest and lowest. **Single-user:** only the global admins can open the app, and they can do everything. The Viewers and Inventory (reviewers) settings, the inventory-only role and every per-role check in the pages are removed; `_Config` keeps properties, the flag rule and labor. | The tabs had no rows (Tags, Bev Requests) or were no longer read. Every upload came from one account, so the roles were untested in use. Sharing the app later means putting the roles back. |
 
 Measured on the export (run locally; no figures leave the machine):
 

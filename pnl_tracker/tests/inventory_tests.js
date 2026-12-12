@@ -231,8 +231,6 @@ function app(user) {
   const ss = ctx.dataSpreadsheet_();
   const cfg = ctx.readConfig_(ss);
   cfg.properties = [{ code: 'TST1', name: 'Sample Grill', active: true }, { code: 'TST2', name: 'Harbor House', active: true }];
-  cfg.viewers = ['viewer@example.com'];
-  cfg.inventory.reviewers = ['rm@example.com'];
   ctx.writeConfig_(ss, cfg);
   if (user) ctx.__setUser(user);
   return ctx;
@@ -244,11 +242,10 @@ test('setup makes the two inventory tabs and none of the old four', () => {
   const names = a.dataSpreadsheet_().getSheets().map(s => s.getName());
   assert.ok(names.indexOf('Inventory Checks') !== -1 && names.indexOf('Inventory Flags') !== -1);
   ['Inventory Counts', 'Inventory Items', 'Inventory Notes', 'Inventory Reports'].forEach(n => assert.ok(names.indexOf(n) === -1, n));
-  same(a.readConfig_(a.dataSpreadsheet_()).inventory, { reviewers: ['rm@example.com'] });
 });
 
 test('upload: the preview writes nothing; saving keeps one row plus the picked items only', () => {
-  const a = app('rm@example.com');
+  const a = app();
   const ss = a.dataSpreadsheet_();
   const pv = a.previewInventoryUpload(oct, 'Sample_Grill_October.csv', 'TST1', '2026-10', '');
   same([pv.target.label, pv.picked, pv.highImpact, pv.follows.status, pv.existing], ['Beverage', 13, 6, 'first', null]);
@@ -285,7 +282,7 @@ test('upload: out of order is caught by the preview', () => {
   assert.throws(() => a.previewInventoryUpload(oct, 'x.csv', 'TST1', '10/2026', 'Beverage'), /Choose the month/);
 });
 
-test('report and dashboard through the endpoints, with days on hand for viewers only', () => {
+test('report and dashboard through the endpoints, with days on hand', () => {
   const a = app();
   const ss = a.dataSpreadsheet_();
   a.writeDataRows_(ss, 'actuals', [['2026-10', 'TST1', '5185', 'Beer Wine & Liquor Cost', '5000', 'group', 78000, '', 'settled', '2026-11-20', 'seed']]);
@@ -297,21 +294,17 @@ test('report and dashboard through the endpoints, with days on hand for viewers 
   const r = a.getInventoryReport('TST1', '2026-10').report;
   same([r.questions.length, r.counts[0].follows.status, r.pnl.rows.map(x => x.key)], [6, 'follows', ['5002', '5185']]);
   near(r.pnl.rows[1].days, 17894.5 / (78000 / 31), 0.01);
-  a.__setUser('rm@example.com');
-  assert.strictEqual(a.getInventoryReport('TST1', '2026-10').report.pnl, null, 'the inventory-only role sees no P&L');
   assert.strictEqual(a.getInventoryReport('TST1', '2026-08').report, null);
 });
 
-test('access: viewers read, reviewers upload, only admins remove', () => {
+test('access: only admins; anyone else is refused everything', () => {
   const a = app();
   const id = a.commitInventoryUpload(oct, 'oct.csv', 'TST1', '2026-10', 'Beverage').countId;
-  a.__setUser('viewer@example.com');
-  assert.strictEqual(a.getInventoryDashboard().checks.length, 1);
-  assert.throws(() => a.commitInventoryUpload(sep, 's.csv', 'TST1', '2026-09', 'Beverage'), /administrator or an inventory reviewer/);
-  a.__setUser('rm@example.com');
-  assert.throws(() => a.removeInventoryCount(id), /Only an administrator/);
   a.__setUser('stranger@example.com');
   assert.throws(() => a.getInventoryDashboard(), /do not have access/);
+  assert.throws(() => a.getInventoryReport('TST1', '2026-10'), /do not have access/);
+  assert.throws(() => a.commitInventoryUpload(sep, 's.csv', 'TST1', '2026-09', 'Beverage'), /do not have access/);
+  assert.throws(() => a.removeInventoryCount(id), /do not have access/);
   a.__setUser('robert.stevenson@atlasrestaurantgroup.com');
   same(a.removeInventoryCount(id), { removed: true });
   same([a.readDataRows_(a.dataSpreadsheet_(), 'invChecks').length, a.readDataRows_(a.dataSpreadsheet_(), 'invFlags').length], [0, 0]);

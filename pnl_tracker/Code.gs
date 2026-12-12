@@ -37,12 +37,9 @@
  *   QuestionsScript.html, all pulled in with include().
  *
  * ACCESS
- *   Global admins (Script Properties, same list mechanism as the sibling
- *   apps) can upload, tag, write notes and change settings. Viewers (listed
- *   in the data workbook's _Config sheet) can see everything read-only.
- *   Inventory reviewers (also in _Config) can upload inventory counts for
- *   the regional check. A reviewer who is not also a viewer gets the
- *   'inventory' role: the Inventory tab only, with no P&L figures.
+ *   Single-user: only the global admins (Script Properties, the same list
+ *   mechanism as the sibling apps) can open the app, and they can do
+ *   everything. Anyone else is told they have no access.
  ******************************************************************************/
 
 const DATA_SS_KEY = 'PNL_DATA_SPREADSHEET_ID';
@@ -50,7 +47,7 @@ const GLOBAL_ADMIN_KEY = 'GLOBAL_ADMIN_EMAILS';
 const DEFAULT_GLOBAL_ADMINS = ['robert.stevenson@atlasrestaurantgroup.com'];
 
 /** Columns kept as plain text so Sheets never turns '2026-10' or '7312.1' into a date or number. */
-const TEXT_COLUMNS = { actuals: [1, 2, 3, 10], detail: [1, 2, 3, 4], budget: [2, 4], tags: [1, 2, 3], uploads: [1],
+const TEXT_COLUMNS = { actuals: [1, 2, 3, 10], detail: [1, 2, 3, 4], budget: [2, 4], uploads: [1],
   invChecks: [1, 2, 3, 4, 5, 6, 7, 18], invFlags: [1, 2, 3, 4, 5, 6, 16, 17, 18],
   laborWeeks: [1, 2, 3, 4, 5, 16, 17, 18, 19], laborJobs: [1, 2, 3], laborItems: [1, 2, 3, 4, 5, 6, 11],
   bevAudit: [1, 2, 3, 6, 7, 8, 9, 10, 11, 13], bevGuide: [1, 2, 3] };
@@ -60,7 +57,10 @@ const TEXT_COLUMNS = { actuals: [1, 2, 3, 10], detail: [1, 2, 3, 4], budget: [2,
  * older, the first call moves the data over (migrateData_).
  */
 const DATA_LAYOUT_KEY = 'PNL_DATA_LAYOUT';
-const DATA_LAYOUT = '3';
+const DATA_LAYOUT = '4';
+/** Tabs earlier versions wrote that nothing reads any more: the move deletes them. */
+const OBSOLETE_SHEETS = ['Tags', 'Bev Items', 'Bev Toast', 'Bev Menu Items', 'Bev Parts', 'Bev Changes', 'Bev Matches',
+  'Bev Requests', 'Inventory Counts', 'Inventory Items', 'Inventory Notes', 'Inventory Reports'];
 
 /**
  * Sheets every P&L view reads. Their rows are kept in the script cache
@@ -68,7 +68,7 @@ const DATA_LAYOUT = '3';
  * Edited the sheets by hand? Run clearDataCache() (otherwise the cache keeps
  * the old rows for up to 6 hours, unless the number of rows changed).
  */
-const CACHED_SHEETS = { actuals: true, budget: true, tags: true, detail: true, facts: true };
+const CACHED_SHEETS = { actuals: true, budget: true, detail: true, facts: true };
 const DATA_VERSION_KEY = 'PNL_DATA_VERSION_';   // + sheet key: one property each, so two writes at once cannot undo each other
 const CACHE_SECONDS = 21600;
 const CACHE_CHUNK = 90000;        // characters per cache value (the limit is 100 KB)
@@ -81,10 +81,8 @@ let CONFIG_MEMO_ = null;
 
 const CONFIG_SHEET_NAME = '_Config';
 const CONFIG_ROWS = [
-  { key: 'viewers', label: 'Viewers', type: 'list' },
   { key: 'properties', label: 'Properties', type: 'json' },
   { key: 'rules', label: 'Flag Rules', type: 'json' },
-  { key: 'inventory', label: 'Inventory', type: 'json' },
   { key: 'labor', label: 'Labor', type: 'json' }
 ];
 
@@ -156,7 +154,9 @@ function buildDataWorkbook_(ss) {
  *   Monthly Facts  built from everything on file, with a menu audit
  *                snapshot of each property's current counts.
  *   Headers      sheets that gained a column get the new heading.
- * Old sheets no longer used (Bev Requests, Bev Items…) are left for an admin to delete.
+ *   Old tabs     OBSOLETE_SHEETS (Tags, the first menu audit's Bev tabs, Bev
+ *                Requests, the first inventory review's four tabs) are deleted.
+ *   _Config      the Viewers and Inventory (reviewers) settings are removed.
  */
 function migrateData_(ss) {
   const lock = LockService.getScriptLock();
@@ -189,6 +189,11 @@ function migrateData_(ss) {
       if (snap) menu[code + '|' + today_().slice(0, 7)] = snap;
     });
     refreshFacts_(ss, menu, true);
+    OBSOLETE_SHEETS.forEach(function (name) {
+      const sheet = ss.getSheetByName(name);
+      if (sheet) ss.deleteSheet(sheet);
+    });
+    writeConfig_(ss, readConfig_(ss));   // drops the Viewers and Inventory settings
     props.setProperty(DATA_LAYOUT_KEY, DATA_LAYOUT);
   } finally {
     lock.releaseLock();
@@ -449,15 +454,11 @@ function cacheGetRows_(cacheKey) {
 
 /** --------------------------------------------------------------- _CONFIG */
 function defaultConfig_() {
-  return { viewers: [], properties: [], rules: JSON.parse(JSON.stringify(DEFAULT_RULES)), inventory: defaultInventoryConfig_(),
-    labor: defaultLaborConfig_() };
+  return { properties: [], rules: JSON.parse(JSON.stringify(DEFAULT_RULES)), labor: defaultLaborConfig_() };
 }
 /** locations: export location name → property code; jobs: job code (lower case) → FOH | BOH | MGMT | NONE. */
 function defaultLaborConfig_() {
   return { locations: {}, jobs: {} };
-}
-function defaultInventoryConfig_() {
-  return { reviewers: [] };
 }
 
 function ensureConfigSheet_(ss) {
@@ -503,10 +504,6 @@ function readConfigSheet_(ss) {
     }
   });
   out.rules = Object.assign({}, DEFAULT_RULES, out.rules || {});
-  const inv = out.inventory && typeof out.inventory === 'object' ? out.inventory : {};
-  out.inventory = {
-    reviewers: Array.isArray(inv.reviewers) ? inv.reviewers.map(String).filter(Boolean) : []
-  };
   const lab = out.labor && typeof out.labor === 'object' ? out.labor : {};
   const obj = function (v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; };
   out.labor = { locations: obj(lab.locations), jobs: obj(lab.jobs) };
@@ -519,6 +516,9 @@ function writeConfig_(ss, config) {
   sheet.getRange(2, 1, CONFIG_ROWS.length, 2).setValues(CONFIG_ROWS.map(function (r) {
     return [r.label, serializeConfig_(r, config[r.key])];
   }));
+  // Settings no longer used (Viewers, Inventory) would otherwise stay below.
+  const extra = sheet.getLastRow() - 1 - CONFIG_ROWS.length;
+  if (extra > 0) sheet.getRange(CONFIG_ROWS.length + 2, 1, extra, 2).clearContent();
 }
 
 /** ------------------------------------------------------------ ACCESS */
@@ -530,44 +530,19 @@ function isGlobalAdmin_() {
   if (!email) return false;
   return loadGlobalAdmins_().map(function (e) { return String(e).toLowerCase(); }).indexOf(email) !== -1;
 }
-/** 'admin' | 'viewer' | 'inventory' (inventory reviewer only) | null */
-function roleOf_(ss) {
-  if (isGlobalAdmin_()) return 'admin';
-  const email = currentUserEmail_().toLowerCase();
-  if (!email) return null;
-  const config = readConfig_(ss);
-  const lower = function (list) { return list.map(function (e) { return String(e).toLowerCase(); }); };
-  if (lower(config.viewers).indexOf(email) !== -1) return 'viewer';
-  return lower(config.inventory.reviewers).indexOf(email) !== -1 ? 'inventory' : null;
-}
-/** May this account upload inventory counts for the regional check? */
-function canEditInventory_(ss, role) {
-  if (role === 'admin' || role === 'inventory') return true;
-  if (role !== 'viewer') return false;
-  const email = currentUserEmail_().toLowerCase();
-  return readConfig_(ss).inventory.reviewers.some(function (e) { return String(e).toLowerCase() === email; });
-}
 function noAccessError_() {
   const who = currentUserEmail_();
   return new Error(who ? 'You do not have access to the P&L Tracker. You are signed in as ' + who + '.'
     : 'Access denied — your account could not be identified.');
 }
-/** Admins and viewers: everything except the inventory-only role. */
-function requireViewer_(ss) {
-  const role = roleOf_(ss);
-  if (!role) throw noAccessError_();
-  if (role === 'inventory') throw new Error('Your account can use the Inventory tab only. You are signed in as ' + currentUserEmail_() + '.');
-  return role;
-}
-function requireAdmin_(ss) {
-  if (requireViewer_(ss) !== 'admin') {
-    throw new Error('Only an administrator can do this. You are signed in as ' + currentUserEmail_() + '.');
-  }
+/** Only the admins (Script Properties) can use the app. */
+function requireAdmin_() {
+  if (!isGlobalAdmin_()) throw noAccessError_();
 }
 
 /** ---------------------------------------------------------- STORE LOADING */
 /**
- * Actuals, budgets and tags for every property. Detail (the sub-accounts) is
+ * Actuals and budgets for every property. Detail (the sub-accounts) is
  * read only for the one property named in options.detail: only the period
  * report and the budget review use it.
  */
@@ -577,8 +552,7 @@ function loadStore_(ss, options) {
   return rowsToStore_({
     actuals: readDataRows_(ss, 'actuals'),
     detail: options.detail ? readDataRowsFor_(ss, 'detail', 2, options.detail) : [],
-    budget: readDataRows_(ss, 'budget'),
-    tags: readDataRows_(ss, 'tags')
+    budget: readDataRows_(ss, 'budget')
   }, config.properties || [], config.rules);
 }
 
@@ -597,15 +571,9 @@ function getBootstrap() {
   const email = currentUserEmail_();
   let ss;
   try { ss = dataSpreadsheet_(); }
-  catch (e) { return safe_({ email: email, configured: false, role: isGlobalAdmin_() ? 'admin' : null, error: e.message }); }
-  const role = roleOf_(ss);
-  if (!role) return safe_({ email: email, configured: true, role: null });
+  catch (e) { return safe_({ email: email, configured: false, admin: isGlobalAdmin_(), error: e.message }); }
+  if (!isGlobalAdmin_()) return safe_({ email: email, configured: true, admin: false });
   const config = readConfig_(ss);
-  if (role === 'inventory') {
-    return safe_({ email: email, configured: true, role: role, isAdmin: false, canEditInventory: true, inventoryOnly: true,
-      properties: inventoryProperties_(ss, config), months: {}, latestPeriod: null, budgets: [], rules: config.rules,
-      spreadsheetUrl: null, today: today_() });
-  }
   const store = loadStore_(ss);
 
   const months = {};
@@ -625,11 +593,10 @@ function getBootstrap() {
     });
   });
   return safe_({
-    email: email, configured: true, role: role, isAdmin: role === 'admin',
+    email: email, configured: true, admin: true,
     properties: store.properties, months: months, latestPeriod: latest, budgets: budgets,
-    rules: config.rules, spreadsheetUrl: role === 'admin' ? ss.getUrl() : null, today: today_(),
-    trendGroups: TREND_GROUPS, trendDefs: TREND_DEFS.map(function (d) { return { key: d.key, label: d.label, group: d.group, unit: trendUnit_(d) }; }),
-    canEditInventory: canEditInventory_(ss, role), inventoryOnly: false
+    rules: config.rules, spreadsheetUrl: ss.getUrl(), today: today_(),
+    trendGroups: TREND_GROUPS, trendDefs: TREND_DEFS.map(function (d) { return { key: d.key, label: d.label, group: d.group, unit: trendUnit_(d) }; })
   });
 }
 
@@ -641,21 +608,21 @@ function today_() {
 /** A property's budget for a year against last year's actuals and last year's budget. */
 function getBudgetReview(property, year) {
   const ss = dataSpreadsheet_();
-  requireViewer_(ss);
+  requireAdmin_();
   return safe_(buildBudgetReview_(loadStore_(ss, { detail: String(property) }), String(property), Number(year), today_()));
 }
 
 /** All properties for one month, or the quarter / year to date that month falls in. */
 function getPortfolio(period, grouping) {
   const ss = dataSpreadsheet_();
-  requireViewer_(ss);
+  requireAdmin_();
   return safe_(buildPortfolio_(loadStore_(ss), String(period), String(grouping || 'month')));
 }
 
 /** The period report for one property: a month, or the quarter / year to date that month falls in. */
 function getPeriodReport(property, period, grouping) {
   const ss = dataSpreadsheet_();
-  requireViewer_(ss);
+  requireAdmin_();
   return safe_(buildGroupedReport_(loadStore_(ss, { detail: String(property) }), String(property), String(period), String(grouping || 'month')));
 }
 
@@ -666,7 +633,7 @@ function getPeriodReport(property, period, grouping) {
  */
 function getTrends(property, keys, endPeriod, months, opts) {
   const ss = dataSpreadsheet_();
-  requireViewer_(ss);
+  requireAdmin_();
   const config = readConfig_(ss);
   const facts = readFacts_(ss);
   const known = {};
@@ -682,39 +649,10 @@ function getTrends(property, keys, endPeriod, months, opts) {
 
 /** ------------------------------------------------------ ADMIN WRITES */
 
-/** Save the manager's note for a property-month (empty text removes it). */
-function saveNote(property, period, text) {
-  const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
-  return upsertTag_(ss, String(period), String(property), NOTE_KEY, '', String(text || ''));
-}
-
-/** Tag (or untag) a line in a month as timing / accrual, with an optional note. */
-function saveTag(property, period, key, isTiming, note) {
-  const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
-  return upsertTag_(ss, String(period), String(property), String(key), isTiming ? 'timing' : '', String(note || ''));
-}
-
-function upsertTag_(ss, period, property, key, tag, note) {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(30000);
-  try {
-    const rows = readDataRows_(ss, 'tags').filter(function (r) {
-      return !(periodText_(r[0]) === period && String(r[1]) === property && String(r[2]) === key);
-    });
-    if (tag || note) rows.push([period, property, key, tag, note, currentUserEmail_(), new Date().toISOString()]);
-    writeDataRows_(ss, 'tags', rows);
-    return { saved: true };
-  } finally {
-    lock.releaseLock();
-  }
-}
-
 /** Delete one property-month from Actuals and Detail. */
 function removeMonth(property, period) {
   const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
+  requireAdmin_();
   const months = [{ property: String(property), period: String(period) }];
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
@@ -731,7 +669,7 @@ function removeMonth(property, period) {
 /** Delete one property's budget for a year. */
 function removeBudget(property, year) {
   const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
+  requireAdmin_();
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
@@ -748,22 +686,19 @@ function removeBudget(property, year) {
 /** ------------------------------------------------------------- SETTINGS */
 function getSettings() {
   const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
+  requireAdmin_();
   const config = readConfig_(ss);
   const store = loadStore_(ss);
   config.properties = store.properties; // includes properties seen only in data
   return safe_(config);
 }
 
-/** Replace viewers, property names/active flags, and the flag rule numbers. */
+/** Replace the property names/active flags and the flag rule numbers. */
 function saveSettings(payload) {
   const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
+  requireAdmin_();
   if (!payload || typeof payload !== 'object') throw new Error('saveSettings: invalid payload.');
   const config = readConfig_(ss);
-  if (Array.isArray(payload.viewers)) {
-    config.viewers = payload.viewers.map(function (e) { return String(e).trim(); }).filter(Boolean);
-  }
   if (Array.isArray(payload.properties)) {
     config.properties = payload.properties.map(function (p) {
       return { code: String(p.code).trim(), name: String(p.name || p.code).trim(), active: p.active !== false };
@@ -779,11 +714,6 @@ function saveSettings(payload) {
       mtdPctPoints: num(r.mtdPctPoints, 0, 100, config.rules.mtdPctPoints),
       settleDays: Math.round(num(r.settleDays, 0, 60, config.rules.settleDays))
     });
-  }
-  if (payload.inventory && typeof payload.inventory === 'object') {
-    const inv = payload.inventory;
-    const reviewers = Array.isArray(inv.reviewers) ? inv.reviewers.map(function (e) { return String(e).trim(); }).filter(Boolean) : config.inventory.reviewers;
-    config.inventory = { reviewers: reviewers };
   }
   writeConfig_(ss, config);
   return getSettings();

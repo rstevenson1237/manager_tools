@@ -20,7 +20,6 @@
  *            month-to-date; JSON in the Name column), the workbook's forecast
  *            of the year before (annual, in the Jan column) and one 'meta'
  *            row recording the upload (JSON in the Name column).
- *   Tags     the manager's notes and "timing / accrual" tags on a line.
  *   Uploads  one row per upload: who, when, which file, what it held.
  *   Inventory Checks  one row per inventory count export checked: totals,
  *            the price / quantity split, the checks, and a small JSON summary
@@ -53,7 +52,7 @@
  *            budget), labor (weeks split across months by day), the
  *            inventory checks and a snapshot of the menu audit. Rebuilt by
  *            every upload (Facts.gs). Trends read only this.
- *   _Config  settings (viewers, properties, flag rule, inventory, labor).
+ *   _Config  settings (properties, flag rule, labor).
  ******************************************************************************/
 
 /** P&L lines kept in Monthly Facts, actual and budget. */
@@ -80,7 +79,6 @@ const SHEETS = {
   detail: { name: 'Detail', headers: ['Period', 'Property', 'Category', 'Code', 'Name', 'Amount', 'Upload ID'] },
   budget: { name: 'Budget', headers: ['Year', 'Property', 'Kind', 'Key', 'Name',
     'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] },
-  tags: { name: 'Tags', headers: ['Period', 'Property', 'Key', 'Tag', 'Note', 'By', 'At'] },
   uploads: { name: 'Uploads', headers: ['Upload ID', 'At', 'By', 'File', 'Format', 'Detailed', 'Periods',
     'Properties', 'Rows', 'Warnings'] },
   invChecks: { name: 'Inventory Checks', headers: ['Count ID', 'Property', 'Period', 'Label', 'File', 'Uploaded At',
@@ -101,9 +99,6 @@ const SHEETS = {
   bevGuide: { name: 'Bev Guidelines', headers: ['Property', 'Kind', 'Name', 'Value'] },
   facts: { name: 'Monthly Facts', headers: ['Property', 'Period'].concat(FACT_FIELDS.map(function (f) { return f[1]; })) }
 };
-
-/** Key used in Tags for the manager's free-text note on a whole month. */
-const NOTE_KEY = '_NOTE';
 
 /**
  * Rows to write for one parsed P&L upload.
@@ -235,7 +230,7 @@ function addBudgetMonths_(lines, key, months) {
 }
 
 function rowsToStore_(sheetRows, properties, rules) {
-  const store = { properties: properties || [], actuals: {}, detail: {}, budgets: {}, tags: {}, notes: {},
+  const store = { properties: properties || [], actuals: {}, detail: {}, budgets: {},
     rules: Object.assign({}, DEFAULT_RULES, rules || {}) };
 
   (sheetRows.actuals || []).forEach(function (r) {
@@ -289,16 +284,6 @@ function rowsToStore_(sheetRows, properties, rules) {
       });
     }
     else if (kind === 'daily') b.daily[dateText_(r[3])] = { gross: months[0], banquet: months[1] };   // saved before the 'days' rows
-  });
-
-  (sheetRows.tags || []).forEach(function (r) {
-    const period = periodText_(r[0]), prop = String(r[1]), key = String(r[2]);
-    if (key === NOTE_KEY) {
-      (store.notes[prop] = store.notes[prop] || {})[period] = String(r[4] || '');
-      return;
-    }
-    const byProp = store.tags[prop] = store.tags[prop] || {};
-    (byProp[period] = byProp[period] || {})[key] = { tag: String(r[3] || ''), note: String(r[4] || '') };
   });
 
   // Properties seen in data but not configured are still shown.

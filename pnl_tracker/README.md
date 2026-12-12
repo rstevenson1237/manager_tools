@@ -34,14 +34,16 @@ embeddable in Google Sites.
    instead.
 3. Deploy → New deployment → Web app (execute as you, access: your domain).
    Embed the `/exec` URL in Google Sites like the other apps.
-4. Administrators are the global admin list (Script Properties, same as the
-   other apps). Add read-only viewers in **Upload & settings → Settings**.
+4. Only the global admins (Script Properties, the same list as the other
+   apps) can open the app, and they can do everything. Change the list in
+   **Upload & settings → Settings → Global admins**. There are no viewer or
+   reviewer roles: anyone else is told they have no access.
 5. Updating an existing install: add the new files, remove `Inventory.gs`,
    then run **`setup()`** once more. It adds the *Inventory Checks* and
    *Inventory Flags* tabs and changes nothing else. The four tabs of the
-   earlier inventory review (*Inventory Counts*, *Items*, *Notes*,
-   *Reports*) are no longer read. Delete them from the data workbook once
-   you no longer need what is in them.
+   earlier inventory review (*Inventory Counts*, *Inventory Items*,
+   *Inventory Notes*, *Inventory Reports*) are no longer read; step 12
+   deletes them.
 6. Adding the labor review to an existing install: add `Labor.gs`,
    `LaborApi.gs`, `LaborView` and `LaborScript`, replace `Code.gs`,
    `Store.gs`, `Index`, then run **`setup()`** once more. It adds the
@@ -75,6 +77,14 @@ embeddable in Google Sites.
    the first time anyone opens the app it builds the *Monthly Facts* tab,
    takes this month's menu audit snapshot, and trims Labor Items to the
    weeks that are kept (section 7). Running **`setup()`** does the same.
+12. The clean-up (data layout 4): replace every `.gs` file and the HTML
+   files. Nothing to run: the first time anyone opens the app it **deletes
+   the tabs nothing reads any more**: *Tags* (notes and timing tags, now
+   removed), the first menu audit's *Bev Items*, *Bev Toast*, *Bev Menu
+   Items*, *Bev Parts*, *Bev Changes* and *Bev Matches*, *Bev Requests*, and
+   the first inventory review's four tabs. It also removes the *Viewers*
+   and *Inventory* (reviewers) rows from `_Config`. Copy any of these tabs
+   elsewhere first if you want to keep what is in them.
 
 Properties register themselves the first time an upload contains them
 (code and name come from R365, e.g. `ARG1M - Bygone`). Rename or hide them
@@ -122,20 +132,19 @@ app rewrites them.
 | `Actuals` | Category lines (4100, 5002, 7005, 9100 …), subtotals (NET_SALES, OPERATING_INCOME …) and the sales and beverage cost sub-lines (kind `sub`, section 4): one row per month × property × line. The portfolio uses only this. New R365 categories are picked up automatically. |
 | `Detail` | Sub-accounts from detailed uploads (7165 Linen, 9060 Legal …), sorted by property, then month. Read one property at a time, for the period report's flag drivers and the budget review. |
 | `Budget` | Per property and year: the rolled-up lines, the GL rows from the 12 MONTH tab that have a budget, one `glzero` row naming the GL rows budgeted at zero all year, and one `days` row per month with the daily sales budget. |
-| `Tags` | Manager notes on a month, and "timing / accrual" tags on a line. |
 | `Uploads` | Who uploaded what and when. |
 | `Inventory Checks`, `Inventory Flags` | The inventory check: one row per count, plus the items the rules picked (section 6). |
 | `Labor Weeks`, `Labor Jobs`, `Labor Items` | The labor review: per property and week, the totals, one row per job code, and the people the week report names (section 7). Labor Items is kept only for recent and future weeks. |
 | `Monthly Facts` | One row per property and month, built by the app from the other tabs: the P&L lines trends need (actual and budget), labor from the weekly exports, inventory check totals and the menu audit snapshot. Trends read only this. |
 | `Bev Audit` | The menu audit: one row per beverage item in each property's latest R365 inventory, with Recipe Linked, Toast, Toast Button, Toast Price and Added, when the item first appeared (section 9). |
 | `Bev Guidelines` | The menu audit's pricing guidelines. |
-| `_Config` (hidden) | Viewers, properties, flag rule, inventory reviewers, labor locations and job code groups. |
+| `_Config` (hidden) | Properties, flag rule, labor locations and job code groups. |
 
 ### Reading and the cache
 
 Each view reads only what it shows:
 
-- The dashboard, portfolio and settings read Actuals, Budget and Tags.
+- The dashboard, portfolio and settings read Actuals and Budget.
   None of them reads Detail: the sub-lines are in Actuals.
 - Trends read only Monthly Facts (about 37,000 cells on the real data).
 - The period report and the budget review also read the one property's
@@ -143,7 +152,7 @@ Each view reads only what it shows:
 - The labor week report reads only that week's block of Labor Items.
 - The settings in `_Config` are read once per call.
 
-Actuals, Budget, Tags, Monthly Facts and each property's Detail are kept in the script
+Actuals, Budget, Monthly Facts and each property's Detail are kept in the script
 cache for up to 6 hours, compressed, so the next call reads no sheet. Every
 write through the app gives that tab a new version, so the next read comes
 from the sheet. If a tab is edited by hand, run **`clearDataCache()`** in
@@ -227,11 +236,10 @@ operating income are shown but never flagged.
 
 - **Flagged** when worse than budget by **$2,500 and 10%**, or when the
   line's % of net sales is above its **normal range**. The normal range is
-  the last 12 months on file, dropping the highest month, the lowest month,
-  and any month tagged as timing.
+  the last 12 months on file, dropping the highest month and the lowest
+  month.
 - **Trend:** the two months before were also over. This is a real problem.
-- **Spike:** the months before were fine. Often timing or an accrual; tag it
-  if so.
+- **Spike:** the months before were fine. Often timing or an accrual.
 - **New:** the line was near zero for a year and is now recurring.
 - **Missing:** a line that posted every recent month (averaging $1,000+)
   has nothing this month.
@@ -250,7 +258,7 @@ Year to date. A quarter or YTD adds up the months on file in that window.
 Budget covers the same months. Last year covers the same months a year
 earlier, and is shown only when all of them are on file. If the latest month
 is month to date, its budget and last year are cut to the same share of the
-month. Flags, missing lines and notes belong to single months, so they appear
+month. Flags and missing lines belong to single months, so they appear
 only in the Month view. In the portfolio, "Prior" means the previous month,
 the previous quarter, or last year's YTD.
 
@@ -400,18 +408,6 @@ One report per property and month covers every count for that month:
   - liquor, wine and beer use 5300 / 5500 / 5400 from a detailed upload,
     or 5185 together otherwise.
 
-### Access
-
-| Who | Can |
-|---|---|
-| Admins | Everything, including removing a check |
-| Viewers | Read the dashboard and reports |
-| Inventory reviewers (Settings) | Upload counts |
-
-An inventory reviewer who is also a viewer sees everything. One who is not a
-viewer sees only the Inventory and Menu audit tabs, and the inventory
-report's P&L comparison is left out for them.
-
 ## 7. Weekly sales and labor review
 
 The **Labor** tab compares each week's sales with the forecast, and labor
@@ -543,11 +539,6 @@ worked hours. They are listed so the employee record can be fixed.
 
 All thresholds are in `LABOR_RULES` at the top of `Labor.gs`.
 
-### Access
-
-Admins and viewers read everything. Only admins upload, change job code
-groups or remove a week. The inventory-only role does not see this tab.
-
 ## 8. Questions for the property
 
 The period report, budget review, inventory report and labor week each
@@ -563,7 +554,7 @@ missing lines are marked with the words *flagged* and *missing*.
 
 | Page | Overview sentence | Major (filled) | Minor (empty) |
 |---|---|---|---|
-| Period report, month | Operating income against budget and last year, and net sales against budget | Flags; lines that posted nothing once the month is settled | Flags tagged as timing; lines not posted yet; other cost lines worse than budget by `driverMin` ($1,000) |
+| Period report, month | Operating income against budget and last year, and net sales against budget | Flags; lines that posted nothing once the month is settled | Lines not posted yet; other cost lines worse than budget by `driverMin` ($1,000) |
 | Period report, quarter / YTD | The same, for the span | Cost lines worse than budget by the flag rule (`minDollar` and `minPct`) | Other cost lines worse than budget by `driverMin` |
 | Budget review | Budgeted operating income and sales growth against last year, and how last year's budget is tracking | Likely errors; where the budget pushes | Checks; room in the budget |
 | Inventory report | Value and change on the last count, days on hand, and how many items need an answer | Questions for the store | Smaller items the rules picked  |
@@ -659,11 +650,6 @@ not use, 1 oz / 3 oz offered, unit sizes). The wine and beer percentages
 start as placeholders (bottle 30%, glass 25%, beer 25%, draft 22%): set each
 property's own.
 
-### Access
-
-Admins and inventory reviewers upload, change flags by hand, and edit the
-guidelines. Viewers read everything.
-
 ## 10. Code layout
 
 | File | Role | Uses Apps Script services? |
@@ -721,6 +707,6 @@ every `.gs` file in the browser against the same stand-in:
 node pnl_tracker/tests/preview.js /tmp/preview.html --pnl
 ```
 
-Add `--user bar@example.com` to see the inventory-only role, and
+Add `--user someone@example.com` to see the no-access page, and
 `--prop CODE:Name` to add a property, for example to upload real exports. Add
 `--vue <file>` to inline Vue when offline.

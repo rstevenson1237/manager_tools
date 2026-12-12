@@ -24,10 +24,8 @@
       };
     },
     computed: {
-      invCanEdit() { return !!this.boot.canEditInventory; },
       invSubViews() {
-        const v = [{ key: 'dashboard', label: 'Dashboard' }, { key: 'report', label: 'Report' }];
-        return this.invCanEdit ? v.concat([{ key: 'upload', label: 'Upload' }]) : v;
+        return [{ key: 'dashboard', label: 'Dashboard' }, { key: 'report', label: 'Report' }, { key: 'upload', label: 'Upload' }];
       },
       invProperties() {
         const by = {};

@@ -3,11 +3,6 @@
  * MenuAudit.gs; this file reads and writes Bev Audit (one row per beverage
  * inventory item per property) and Bev Guidelines.
  *
- * WHO CAN DO WHAT (the audit is run at regional level)
- *   read      admins, viewers, inventory reviewers
- *   change    admins and inventory reviewers: upload, set a flag by hand,
- *             edit the guidelines
- *
  * UPLOADS. The inventory replaces the property's list (items still stocked
  * keep their flags). The Toast and R365 menu item exports only set the flags
  * on that list; neither file is kept. Each upload adds one row to Uploads,
@@ -16,17 +11,6 @@
  * new products of the latest inventory.
  ******************************************************************************/
 
-/** ------------------------------------------------------------- access */
-function menuAccess_(ss) {
-  const role = roleOf_(ss);
-  if (!role) throw noAccessError_();
-  return { role: role, canEdit: canEditInventory_(ss, role) };
-}
-function requireMenuEditor_(ss) {
-  const a = menuAccess_(ss);
-  if (!a.canEdit) throw new Error('Only an administrator or an inventory reviewer can change the menu audit data. You are signed in as ' + currentUserEmail_() + '.');
-  return a;
-}
 function menuProperty_(property) {
   const p = String(property || '').trim();
   if (!p) throw new Error('Choose the property.');
@@ -101,7 +85,7 @@ function menuProperties_(ss, config) {
 /** Every property, with the date of each part and its counts (new products: added by the latest inventory). */
 function getMenuAuditHome() {
   const ss = dataSpreadsheet_();
-  const access = menuAccess_(ss);
+  requireAdmin_();
   const config = readConfig_(ss);
   const parts = readMenuParts_(ss);
   const counts = {};
@@ -116,7 +100,7 @@ function getMenuAuditHome() {
   const props = menuProperties_(ss, config).map(function (p) {
     return Object.assign({}, p, { parts: menuPartsOf_(parts, p.code), counts: counts[p.code] || { items: 0, toastOk: 0, linked: 0, newProducts: 0 } });
   });
-  return safe_({ canEdit: access.canEdit, isAdmin: access.role === 'admin', properties: props, partLabels: MA_PART_LABELS });
+  return safe_({ properties: props, partLabels: MA_PART_LABELS });
 }
 
 /** ------------------------------------------------------------- uploads */
@@ -161,7 +145,7 @@ const MA_PREVIEW_NAMES = 200;
 /** Editors. What a file is and what it would change. */
 function previewMenuUpload(csvText, fileName, property) {
   const ss = dataSpreadsheet_();
-  requireMenuEditor_(ss);
+  requireAdmin_();
   property = menuProperty_(property);
   const plan = menuUploadPlan_(ss, csvText, property);
   const s = Object.assign({}, plan.summary);
@@ -178,7 +162,7 @@ function previewMenuUpload(csvText, fileName, property) {
 /** Editors. Apply the file to the property's list. */
 function commitMenuUpload(csvText, fileName, property) {
   const ss = dataSpreadsheet_();
-  requireMenuEditor_(ss);
+  requireAdmin_();
   property = menuProperty_(property);
   const lock = LockService.getScriptLock();
   try { lock.waitLock(30000); }
@@ -207,7 +191,7 @@ function commitMenuUpload(csvText, fileName, property) {
 /** Editors. Set an item's flags by hand: { recipe: 'Yes'|'No', toast: 'OK'|'Needs update', price }. A button marked OK by hand has no Toast name until the next Toast upload. */
 function setMenuItem(property, itemName, change) {
   const ss = dataSpreadsheet_();
-  requireMenuEditor_(ss);
+  requireAdmin_();
   property = menuProperty_(property);
   change = change || {};
   const lock = LockService.getScriptLock();
@@ -242,17 +226,17 @@ function writeMenuGuidelines_(ss, property, g) {
 /** The property's guidelines (defaults when none are set), and whether they are on file. */
 function getMenuGuidelines(property) {
   const ss = dataSpreadsheet_();
-  const access = menuAccess_(ss);
+  requireAdmin_();
   property = menuProperty_(property);
   const g = readMenuGuidelines_(ss, property);
-  return safe_({ property: property, onFile: !!g, guidelines: g || maDefaultGuidelines_(), canEdit: access.canEdit,
+  return safe_({ property: property, onFile: !!g, guidelines: g || maDefaultGuidelines_(),
     listLabels: MA_LIST_LABELS, lists: MA_LISTS, defaults: MA_DEFAULT_SETTINGS });
 }
 
 /** Editors. Save edited guidelines; returns how many settings and list entries changed. */
 function saveMenuGuidelines(property, input, source) {
   const ss = dataSpreadsheet_();
-  requireMenuEditor_(ss);
+  requireAdmin_();
   property = menuProperty_(property);
   const g = maCleanGuidelines_(input);
   const lock = LockService.getScriptLock();
@@ -276,7 +260,7 @@ function saveMenuGuidelines(property, input, source) {
 /** The property's list, its audit and the date of each part. */
 function getMenuAuditReport(property) {
   const ss = dataSpreadsheet_();
-  const access = menuAccess_(ss);
+  requireAdmin_();
   property = menuProperty_(property);
   const parts = menuPartsOf_(readMenuParts_(ss), property);
   const guidelines = readMenuGuidelines_(ss, property);
@@ -286,6 +270,6 @@ function getMenuAuditReport(property) {
   const stale = ['toast', 'menu'].filter(function (p) { return parts[p] && parts.inventory && parts[p].at < parts.inventory.at; });
   const audit = items.length ? maBuildAudit_({ property: property, items: items, guidelines: guidelines || maDefaultGuidelines_(),
     inventoryAt: parts.inventory ? parts.inventory.at : '' }) : null;
-  return safe_({ property: property, canEdit: access.canEdit, parts: parts, missing: missing, stale: stale, guidelinesOnFile: !!guidelines,
+  return safe_({ property: property, parts: parts, missing: missing, stale: stale, guidelinesOnFile: !!guidelines,
     audit: audit, items: items, partLabels: MA_PART_LABELS });
 }

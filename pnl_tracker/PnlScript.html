@@ -9,7 +9,7 @@
   const PnlMixin = {
     data() {
       return {
-        portfolio: null, report: null, reportError: '', trends: null, noteDraft: '',
+        portfolio: null, report: null, reportError: '', trends: null,
         trendProperty: 'ALL', trendKey: 'OI_PCT', trendSameStore: false
       };
     },
@@ -24,7 +24,6 @@
       },
       portfolioMissing() { return this.portfolio ? this.portfolio.rows.filter(r => r.missing).length : 0; },
       portfolioFlags() { return this.portfolio ? this.portfolio.rows.reduce((s, r) => s + (r.flags || 0), 0) : 0; },
-      activeFlags() { return this.report ? this.report.flags.filter(f => !f.tagged) : []; },
       reportRows() {
         if (!this.report) return [];
         const out = []; let sec = null;
@@ -75,8 +74,8 @@
         };
       },
       /* ---------- questions for the property (see QuestionsScript) ---------- */
-      /** Period report. Month: flags and lines that posted nothing are major (timing-tagged flags and
-       *  lines "not posted yet" are minor); any other cost line worse than budget by driverMin is minor.
+      /** Period report. Month: flags and lines that posted nothing are major (lines "not posted yet"
+       *  are minor); any other cost line worse than budget by driverMin is minor.
        *  Quarter / YTD have no flags: a cost line worse than budget by the flag rule is major. */
       pnlQs() {
         const r = this.report; if (!r || this.loading.report) return null;
@@ -84,12 +83,12 @@
         const span = grouped ? this.groupLabel(r.period, r.grouping) : this.monthLabel(r.period);
         const items = [];
         r.flags.forEach(f => {
-          const lines = [this.flagTypeLabel(f.type) + ': ' + f.reason + (f.tagged ? ' (tagged as timing / accrual)' : '') + '.'];
+          const lines = [this.flagTypeLabel(f.type) + ': ' + f.reason + '.'];
           if (f.drivers) {
             f.drivers.lines.forEach(d => lines.push(d.code + ' ' + d.name + ': ' + this.money(d.actual) + ' vs ' + this.money(d.ref) + ' ' + f.drivers.basis + ' (' + this.signed(-d.worseBy) + ')'));
             if (f.drivers.offset) { const o = f.drivers.offset; lines.push(o.code + ' ' + o.name + ' offset: ' + this.money(o.actual) + ' vs ' + this.money(o.ref) + ' (' + this.signed(-o.worseBy) + ')'); }
           }
-          items.push({ id: 'f' + f.key, major: !f.tagged, title: f.key + ' ' + f.name, amount: f.overBy || null, lines: lines });
+          items.push({ id: 'f' + f.key, major: true, title: f.key + ' ' + f.name, amount: f.overBy || null, lines: lines });
         });
         r.missing.forEach(m => items.push({ id: 'm' + m.key, major: m.severity === 'warning', amount: m.expected,
           title: m.key + ' ' + m.name + (m.severity === 'warning' ? ' (nothing posted)' : ' (not posted yet)'),
@@ -209,7 +208,7 @@
         if (this.grouping === 'month' && list.indexOf(this.period) === -1) this.period = list[0];
         this.snapPeriod(list);
         this.loading.report = true; this.reportError = '';
-        try { this.report = await gas('getPeriodReport', this.property, this.period, this.grouping); this.noteDraft = this.report.note || ''; }
+        try { this.report = await gas('getPeriodReport', this.property, this.period, this.grouping); }
         catch (err) { this.report = null; this.reportError = err.message; }
         this.loading.report = false;
       },
@@ -220,15 +219,6 @@
           { sameStore: this.trendProperty === 'ALL' && this.trendSameStore }); }
         catch (err) { this.toast(err.message, 'error'); }
         this.loading.trends = false;
-      },
-      /* ---------- report actions ---------- */
-      async saveNote() {
-        try { await gas('saveNote', this.report.property, this.report.period, this.noteDraft); this.report.note = this.noteDraft; this.toast('Note saved.', 'success'); }
-        catch (err) { this.toast(err.message, 'error'); }
-      },
-      async toggleTiming(f) {
-        try { await gas('saveTag', this.report.property, this.report.period, f.key, !f.tagged, ''); this.toast(f.tagged ? 'Tag removed.' : 'Tagged as timing.', 'success'); this.loadReport(); }
-        catch (err) { this.toast(err.message, 'error'); }
       }
     }
   };

@@ -246,8 +246,6 @@ function app(user) {
   const ss = ctx.dataSpreadsheet_();
   const cfg = ctx.readConfig_(ss);
   cfg.properties = [{ code: 'TST1', name: 'Sample Grill', active: true }, { code: 'TST2', name: 'Harbor House', active: true }];
-  cfg.viewers = ['viewer@example.com'];
-  cfg.inventory.reviewers = ['rm@example.com'];
   ctx.writeConfig_(ss, cfg);
   if (user) ctx.__setUser(user);
   return ctx;
@@ -269,7 +267,7 @@ test('setup adds one items tab, plus guidelines', () => {
 });
 
 test('upload: Toast and R365 need the inventory first; the preview writes nothing', () => {
-  const a = app('rm@example.com');
+  const a = app();
   const ss = a.dataSpreadsheet_();
   const early = a.previewMenuUpload(S.toastCsv(), 'MenuItem_Export.csv', 'TST1');
   same([early.part, early.ready], ['toast', false]);
@@ -307,14 +305,14 @@ test('upload: a new inventory keeps the flags; the report says when Toast is old
 });
 
 test('report through the endpoint matches the engine', () => {
-  const a = loaded('viewer@example.com');
+  const a = loaded();
   const r = a.getMenuAuditReport('TST1');
   same([r.audit.counts, r.missing], [audit().counts, []]);
   same(a.getMenuAuditReport('TST2').audit, null);
 });
 
 test('a flag set by hand', () => {
-  const a = loaded('rm@example.com');
+  const a = loaded();
   a.setMenuItem('TST1', 'RUM No Recipe', { recipe: 'Yes' });
   a.setMenuItem('TST1', 'TEQ Alpha Reposado', { price: 24 });
   a.setMenuItem('TST1', 'SHERRY Cheap', { toast: 'OK', price: 9 });
@@ -322,8 +320,6 @@ test('a flag set by hand', () => {
   same([f['RUM No Recipe'], f['TEQ Alpha Reposado'], f['SHERRY Cheap']], ['Yes/OK $12', 'Yes/OK $24', 'No/OK $9']);
   same(flags([a.setMenuItem('TST1', 'SHERRY Cheap', { toast: 'Needs update' })])['SHERRY Cheap'], 'No/Needs update', 'no price without a button');
   assert.throws(() => a.setMenuItem('TST1', 'Nope', { recipe: 'Yes' }), /not in the inventory/);
-  a.__setUser('viewer@example.com');
-  assert.throws(() => a.setMenuItem('TST1', 'RUM No Recipe', { recipe: 'No' }), /administrator or an inventory reviewer/);
 });
 
 test('the R365 prefix is remembered from the menu items upload', () => {
@@ -343,25 +339,21 @@ test('guidelines: saving reports the changes; saving again with nothing new chan
 });
 
 test('Monthly Facts keep a snapshot of the counts for this month', () => {
-  const a = loaded('rm@example.com');
+  const a = loaded();
   const month = a.today_().slice(0, 7);
   const f = () => a.readFacts_(a.dataSpreadsheet_()).filter(x => x.property === 'TST1' && x.period === month)[0];
   same([f().menuItems, f().menuLinked, f().menuToast, f().menuPriceOff], [18, 12, 12, audit().counts.price]);
   a.setMenuItem('TST1', 'RUM No Recipe', { recipe: 'Yes' });
   same(f().menuLinked, 13, 'a flag set by hand updates it');
-  a.__setUser('robert.stevenson@atlasrestaurantgroup.com');
   a.rebuildFacts();
   same(f().menuLinked, 13, 'kept when the facts are rebuilt');
 });
 
-test('access: viewers read, reviewers change', () => {
-  const a = loaded();
-  a.__setUser('viewer@example.com');
-  assert.ok(a.getMenuAuditReport('TST1').audit);
-  assert.throws(() => a.commitMenuUpload(S.toastCsv(), 'x.csv', 'TST1'), /administrator or an inventory reviewer/);
-  assert.throws(() => a.saveMenuGuidelines('TST1', guide()), /administrator or an inventory reviewer/);
-  a.__setUser('stranger@example.com');
-  assert.throws(() => a.getMenuAuditHome(), /do not have access/);
+test('access: only admins; anyone else is refused everything', () => {
+  const a = loaded('stranger@example.com');
+  [() => a.getMenuAuditHome(), () => a.getMenuAuditReport('TST1'), () => a.getMenuGuidelines('TST1'),
+   () => a.commitMenuUpload(S.toastCsv(), 'x.csv', 'TST1'), () => a.saveMenuGuidelines('TST1', guide()),
+   () => a.setMenuItem('TST1', 'RUM No Recipe', { recipe: 'No' })].forEach(f => assert.throws(f, /do not have access/));
 });
 
 console.log('\n' + passed + ' menu audit tests passed' + (process.exitCode ? ', some FAILED' : ''));

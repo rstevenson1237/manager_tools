@@ -46,8 +46,6 @@ ${backendSrc}
   const ss = b.dataSpreadsheet_();
   const cfg = b.readConfig_(ss);
   cfg.properties = [{ code: 'TST1', name: 'Sample Grill', active: true }, { code: 'TST2', name: 'Harbor House', active: true }].concat(${JSON.stringify(extraProps)});
-  cfg.viewers = ['viewer@example.com'];
-  cfg.inventory.reviewers = ['bar@example.com'];
   b.writeConfig_(ss, cfg);
   ${args.indexOf('--pnl') !== -1 ? `b.writeDataRows_(ss, 'actuals', [
     ['2026-10', 'TST1', 'NET_SALES', 'Net sales', '4000', 'computed', 600000, '', 'settled', '2026-11-20', 'seed'],

@@ -5,10 +5,6 @@
  * _Config (which property each export location is, the group of each job
  * code).
  *
- * WHO CAN DO WHAT
- *   read      admins and viewers (not the inventory-only role)
- *   upload, job code groups, remove   admins only
- *
  * UPLOADS. One export covers one week and any number of locations. Each
  * location × week replaces what is on file for that property and week.
  *
@@ -59,7 +55,7 @@ function laborProperties_(config, weeks) {
 /** Every property-week on file, figures by group, newest first. The page filters by property and date range. */
 function getLaborDashboard() {
   const ss = dataSpreadsheet_();
-  const role = requireViewer_(ss);
+  requireAdmin_();
   const config = readConfig_(ss);
   const groupOf = laborGroupFn_(config.labor.jobs);
   const weeks = readLaborWeeks_(ss);
@@ -68,7 +64,7 @@ function getLaborDashboard() {
   const rows = weeks.map(function (w) {
     return laborSummary_(w, jobs[w.property + '|' + w.week] || [], groupOf, laborBudgetWeek_(store, w.property, w.week));
   }).sort(function (a, b) { return b.week.localeCompare(a.week) || a.property.localeCompare(b.property); });
-  return safe_({ isAdmin: role === 'admin', rows: rows, properties: laborProperties_(config, weeks), rules: LABOR_RULES, today: today_() });
+  return safe_({ rows: rows, properties: laborProperties_(config, weeks), rules: LABOR_RULES, today: today_() });
 }
 
 /** ------------------------------------------------------------- upload */
@@ -106,7 +102,7 @@ function laborUploadPlan_(ss, csvText, mapping) {
 /** Admin. What a labor export holds, by location, and what saving it would replace. */
 function previewLaborUpload(csvText, fileName, mapping) {
   const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
+  requireAdmin_();
   const plan = laborUploadPlan_(ss, csvText, mapping);
   const groupOf = laborGroupFn_(plan.config.labor.jobs);
   const store = laborBudgetStore_(ss, plan.config);
@@ -129,7 +125,7 @@ function previewLaborUpload(csvText, fileName, mapping) {
 /** Admin. Save every location that has a property; skip the ones mapped to ''. */
 function commitLaborUpload(csvText, fileName, mapping) {
   const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
+  requireAdmin_();
   const lock = LockService.getScriptLock();
   try { lock.waitLock(30000); }
   catch (e) { throw new Error('Another upload is being saved. Try again in a moment.'); }
@@ -190,7 +186,7 @@ function commitLaborUpload(csvText, fileName, mapping) {
 /** Admin. Remove one property's week. */
 function removeLaborWeek(property, week) {
   const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
+  requireAdmin_();
   property = String(property); week = laborDate_(week);
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
@@ -213,12 +209,12 @@ function removeLaborWeek(property, week) {
 /** The week report for one property. */
 function getLaborWeek(property, week) {
   const ss = dataSpreadsheet_();
-  const role = requireViewer_(ss);
+  requireAdmin_();
   property = String(property); week = laborDate_(week);
   const config = readConfig_(ss);
   const weeks = readLaborWeeks_(ss).filter(function (w) { return w.property === property; });
   const w = weeks.filter(function (x) { return x.week === week; })[0];
-  if (!w) return safe_({ report: null, isAdmin: role === 'admin' });
+  if (!w) return safe_({ report: null });
   const jobs = laborJobsByWeek_(readLaborJobs_(ss).filter(function (j) { return j.property === property; }));
   const items = readDataRowsFor_(ss, 'laborItems', 1, week, laborDate_).filter(function (r) { return String(r[1]) === property; });
   // No rows: an older week, whose people-level analysis is no longer kept.
@@ -233,7 +229,7 @@ function getLaborWeek(property, week) {
     recent: recent, groupOf: laborGroupFn_(config.labor.jobs),
     budget: laborBudgetWeek_(laborBudgetStore_(ss, config), property, week)
   });
-  return safe_({ report: report, isAdmin: role === 'admin' });
+  return safe_({ report: report });
 }
 
 /** ------------------------------------------------------------- job codes */
@@ -241,7 +237,7 @@ function getLaborWeek(property, week) {
 /** Every job code on file with its group, where it is used, and its hours over the last 8 weeks on file. */
 function getLaborJobCodes() {
   const ss = dataSpreadsheet_();
-  const role = requireViewer_(ss);
+  requireAdmin_();
   const config = readConfig_(ss);
   const groupOf = laborGroupFn_(config.labor.jobs);
   const jobs = readLaborJobs_(ss);
@@ -261,13 +257,13 @@ function getLaborJobCodes() {
     ['schHrs', 'actHrs', 'schPay', 'actPay'].forEach(function (f) { x[f] = laborRound_(x[f]); });
     return x;
   }).sort(function (a, b) { return a.job.toLowerCase().localeCompare(b.job.toLowerCase()); });
-  return safe_({ isAdmin: role === 'admin', jobs: list, groups: LABOR_GROUPS, weeks: Math.min(8, allWeeks.length) });
+  return safe_({ jobs: list, groups: LABOR_GROUPS, weeks: Math.min(8, allWeeks.length) });
 }
 
 /** Admin. Set job code groups: { job code: 'FOH' | 'BOH' | 'MGMT' | 'NONE' }. */
 function saveLaborJobGroups(changes) {
   const ss = dataSpreadsheet_();
-  requireAdmin_(ss);
+  requireAdmin_();
   if (!changes || typeof changes !== 'object') throw new Error('saveLaborJobGroups: invalid payload.');
   const valid = {};
   LABOR_GROUPS.forEach(function (g) { valid[g.key] = true; });

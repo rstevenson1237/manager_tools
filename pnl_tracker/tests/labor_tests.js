@@ -263,8 +263,6 @@ function app(user) {
   const ss = ctx.dataSpreadsheet_();
   const cfg = ctx.readConfig_(ss);
   cfg.properties = [{ code: 'TST1', name: 'Sample Grill', active: true }, { code: 'TST2', name: 'Harbor House', active: true }];
-  cfg.viewers = ['viewer@example.com'];
-  cfg.inventory.reviewers = ['rm@example.com'];
   ctx.writeConfig_(ss, cfg);
   if (user) ctx.__setUser(user);
   return ctx;
@@ -396,19 +394,13 @@ test('remove a week', () => {
   same([rows(a, 'laborWeeks').length, rows(a, 'laborJobs').every(r => r[1] === 'TST2'), rows(a, 'laborItems').every(r => r[1] === 'TST2')], [1, true, true]);
 });
 
-test('access: viewers read; only admins upload or change groups; the inventory-only role sees nothing', () => {
+test('access: only admins; anyone else is refused everything', () => {
   const a = app();
   a.commitLaborUpload(past, 'labor.csv', { 'Pop-up Kiosk': '' });
-  a.__setUser('viewer@example.com');
-  same(a.getLaborDashboard().rows.length, 2);
-  assert.ok(a.getLaborWeek('TST2', WEEK).report);
-  assert.throws(() => a.previewLaborUpload(past, 'x.csv'), /Only an administrator/);
-  assert.throws(() => a.saveLaborJobGroups({ Host: 'BOH' }), /Only an administrator/);
-  assert.throws(() => a.removeLaborWeek('TST1', WEEK), /Only an administrator/);
-  a.__setUser('rm@example.com');
-  assert.throws(() => a.getLaborDashboard(), /Inventory tab only/);
   a.__setUser('stranger@example.com');
-  assert.throws(() => a.getLaborDashboard(), /do not have access/);
+  [() => a.getLaborDashboard(), () => a.getLaborWeek('TST2', WEEK), () => a.getLaborJobCodes(), () => a.previewLaborUpload(past, 'x.csv'),
+   () => a.saveLaborJobGroups({ Host: 'BOH' }), () => a.removeLaborWeek('TST1', WEEK)]
+    .forEach(f => assert.throws(f, /do not have access/));
 });
 
 console.log('\n' + passed + ' labor tests passed' + (process.exitCode ? ', some FAILED' : ''));

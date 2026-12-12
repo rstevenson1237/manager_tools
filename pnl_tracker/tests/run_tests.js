@@ -387,15 +387,6 @@ test('three bad months in a row are a trend', () => {
   assert.strictEqual(r.flags.filter(x => x.key === '7400')[0].type, 'trend');
 });
 
-test('a month tagged as timing is left out of the normal range', () => {
-  const s = sampleStore();
-  s.actuals.TST1['2026-06'].lines['7400'].amount = 60000;
-  const before = g.normalRange_(s, 'TST1', '2026-10', '7400', g.priorMonths_(s, 'TST1', '2026-10', 12));
-  s.tags.TST1 = { '2026-06': { '7400': { tag: 'timing', note: 'catch-up bill' } } };
-  const after = g.normalRange_(s, 'TST1', '2026-10', '7400', g.priorMonths_(s, 'TST1', '2026-10', 12));
-  assert.ok(after.months === before.months - 1);
-});
-
 test('without a budget, flags come from the normal range and drivers from last year', () => {
   const s = sampleStore({ '7165': 16000 });
   delete s.budgets.TST1;
@@ -782,14 +773,14 @@ test('a second call reads the P&L from the cache; a change is read again from th
   assert.ok(second.n < first.n, 'cached: ' + second.n + ' sheet reads against ' + first.n);
   assert.ok(Object.keys(a.__cache).some(k => /^rows:actuals:/.test(k)));
   newCall(a);
-  a.saveNote('TST1', '2026-10', 'Checked with the GM');
+  a.removeMonth('TST2', '2026-10');
   newCall(a);
-  const after = reads(a, () => a.getPeriodReport('TST1', '2026-10', 'month'));
-  same(after.out.note, 'Checked with the GM', 'the new note, not the cached tags');
+  const after = reads(a, () => a.getPortfolio('2026-10', 'month'));
+  same(after.out.rows.filter(r => r.onFile).map(r => r.code), ['TST1'], 'the removal, not the cached rows');
   // Without the cache the answer is the same.
   newCall(a);
   Object.keys(a.__cache).forEach(k => delete a.__cache[k]);
-  same(a.getPeriodReport('TST1', '2026-10', 'month'), after.out);
+  same(a.getPortfolio('2026-10', 'month'), after.out);
 });
 
 test('Detail is read for one property only, and only where a view uses it', () => {
@@ -821,11 +812,19 @@ test('data saved by an older version moves to the current layout on first use', 
   const item = (week, prop) => [week, prop, 'summary'].concat(blank, ['', '', '']);
   a.writeDataRows_(ss, 'laborItems', [item('2099-01-05', 'TST1'), item('2026-11-09', 'TST1'), item('2026-11-02', 'TST1'), item('2026-10-26', 'TST2')]);
   ss.getSheetByName('Detail').getRange(1, 7).setValue('');               // a heading lost
+  ['Tags', 'Bev Items', 'Bev Requests', 'Inventory Counts'].forEach(n => ss.insertSheet(n));
+  ss.getSheetByName('_Config').getRange(2, 1, 5, 2).setValues([['Viewers', 'viewer@example.com'], ['Properties', '[]'],
+    ['Flag Rules', '{"minDollar":750}'], ['Inventory', '{"reviewers":["rm@example.com"]}'], ['Labor', '{"locations":{"Grill":"TST1"},"jobs":{}}']]);
   const before = g.rowsToStore_({ budget: legacy, actuals: r.actuals.filter(x => x[5] !== 'sub'), detail: r.detail }, [], {});
   a.PropertiesService.getScriptProperties().setProperty('PNL_DATA_LAYOUT', '1');
   newCall(a);
   const ss2 = a.dataSpreadsheet_();
-  same(a.PropertiesService.getScriptProperties().getProperty('PNL_DATA_LAYOUT'), '3');
+  same(a.PropertiesService.getScriptProperties().getProperty('PNL_DATA_LAYOUT'), '4');
+  const names = ss2.getSheets().map(x => x.getName());
+  same(['Tags', 'Bev Items', 'Bev Requests', 'Inventory Counts'].filter(n => names.indexOf(n) !== -1), [], 'old tabs deleted');
+  same(ss2.getSheetByName('_Config').getRange(2, 1, 5, 1).getValues().map(x => x[0]), ['Properties', 'Flag Rules', 'Labor', '', ''],
+    'Viewers and Inventory settings removed');
+  same([a.readConfig_(ss2).rules.minDollar, a.readConfig_(ss2).labor.locations], [750, { Grill: 'TST1' }], 'the rest kept');
   const budget = a.readDataRows_(ss2, 'budget');
   same([budget.some(x => x[2] === 'daily'), budget.filter(x => x[2] === 'days').length, budget.filter(x => x[2] === 'glzero').length], [false, 2, 1]);
   assert.ok(a.isSorted_(a.readDataRows_(ss2, 'detail'), a.byPropertyThenPeriod_));
@@ -862,13 +861,13 @@ test('Monthly Facts are rebuilt by uploads, and Trends read nothing else', () =>
 test('the settings are read once per call', () => {
   const a = app();
   newCall(a);
-  const r = reads(a, () => { const ss = a.dataSpreadsheet_(); a.readConfig_(ss); a.readConfig_(ss); return a.roleOf_(ss); });
-  same([r.out, r.n], ['admin', 1]);
+  const r = reads(a, () => { const ss = a.dataSpreadsheet_(); a.readConfig_(ss); return a.readConfig_(ss).properties; });
+  same([r.out, r.n], [[], 1]);
   const ss = a.dataSpreadsheet_();
-  const c = a.readConfig_(ss); c.viewers.push('changed@example.com');
-  same(a.readConfig_(ss).viewers, [], 'each caller gets its own copy');
-  c.viewers = ['v@example.com']; a.writeConfig_(ss, c);
-  same(a.readConfig_(ss).viewers, ['v@example.com']);
+  const c = a.readConfig_(ss); c.properties.push({ code: 'X', name: 'X', active: true });
+  same(a.readConfig_(ss).properties, [], 'each caller gets its own copy');
+  a.writeConfig_(ss, c);
+  same(a.readConfig_(ss).properties.map(p => p.code), ['X']);
 });
 
 console.log('\n' + passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

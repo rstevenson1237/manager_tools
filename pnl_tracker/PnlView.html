@@ -137,19 +137,18 @@
 
     <div class="card" v-if="!reportGrouped && (report.flags.length || report.stage !== 'mtd')">
       <div class="row" style="margin-bottom:12px">
-        <h2>Flags · {{ activeFlags.length }}</h2>
+        <h2>Flags · {{ report.flags.length }}</h2>
         <span class="muted">Worse than budget by {{ money(rules.minDollar) }} and {{ pct(rules.minPct * 100, 0) }}, or above the normal range (last 12 months as % of sales)</span>
       </div>
       <p v-if="!report.flags.length" class="muted">Nothing flagged this month.</p>
       <div class="grid wide">
-        <div v-for="f in report.flags" :key="f.key" :class="['flag-card', { tagged: f.tagged }]">
+        <div v-for="f in report.flags" :key="f.key" class="flag-card">
           <div class="row" style="align-items:baseline">
             <b><qs-dot :set="pnlQs" :id="'f' + f.key"></qs-dot>{{ f.key }} {{ f.name }}</b>
             <span class="bad" style="font-weight:700">{{ money(f.actual) }}</span>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
             <span :class="['badge', f.type]">{{ flagTypeLabel(f.type) }}</span>
-            <span v-if="f.tagged" class="badge timing">Tagged: timing</span>
             <span class="muted">{{ f.reason }}</span>
           </div>
           <template v-if="f.drivers">
@@ -163,9 +162,6 @@
               <b class="good">{{ signed(-f.drivers.offset.worseBy) }}</b>
             </div>
           </template>
-          <div v-if="boot.isAdmin" class="no-print">
-            <button class="small ghost" @click="toggleTiming(f)">{{ f.tagged ? 'Remove timing tag' : 'Tag as timing / accrual' }}</button>
-          </div>
         </div>
       </div>
     </div>
@@ -211,16 +207,6 @@
         and last year the same months a year earlier<template v-if="!report.hasLastYear"> (not shown: a month is not on file)</template>. Flags and notes are kept per month.</div>
       <div class="muted" style="padding:10px 16px" v-else>
         Year to date covers {{ report.ytdMonths.length }} month{{ report.ytdMonths.length === 1 ? '' : 's' }} on file<template v-if="!report.threeMonths">; 3-month figures need the two prior months on file</template>.</div>
-    </div>
-
-    <div class="card" v-if="!reportGrouped">
-      <h2 style="margin-bottom:8px">Manager notes</h2>
-      <template v-if="boot.isAdmin">
-        <label for="note" class="muted">Saved with this month and printed with the report</label>
-        <textarea id="note" v-model="noteDraft"></textarea>
-        <div class="no-print" style="margin-top:8px"><button class="ghost" @click="saveNote" :disabled="noteDraft === report.note">Save note</button></div>
-      </template>
-      <p v-else>{{ report.note || 'No notes.' }}</p>
     </div>
   </template>
 </template>

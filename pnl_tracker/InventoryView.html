@@ -14,7 +14,7 @@
         <h1>Inventory check<template v-if="invLatest.period"> · {{ monthLabel(invLatest.period) }}</template></h1>
       </div>
       <div class="controls no-print">
-        <button v-if="invCanEdit" @click="invGo('upload')">Upload counts</button>
+        <button @click="invGo('upload')">Upload counts</button>
         <button class="ghost" @click="loadInvDash" :disabled="inv.dashLoading">Refresh</button>
       </div>
     </div>
@@ -23,7 +23,7 @@
     <template v-if="inv.dash">
       <div v-if="!invMonths.length" class="card empty">
         No inventory counts checked yet.
-        <template v-if="invCanEdit"><br><br>Once a store has finished its review in Inventory Audit, export the same <b>Inventory Count Item Details</b> from R365 and <button class="link" @click="invGo('upload')">upload it</button>.</template>
+        <br><br>Once a store has finished its review in Inventory Audit, export the same <b>Inventory Count Item Details</b> from R365 and <button class="link" @click="invGo('upload')">upload it</button>.
       </div>
       <template v-else>
         <div class="grid">
@@ -57,7 +57,7 @@
                     <span v-else-if="m.high" class="badge preliminary">{{ m.high }} question{{ m.high === 1 ? '' : 's' }}</span>
                     <span v-else class="badge settled">Clean</span></td>
                   <td class="no-print" @click.stop>
-                    <template v-if="inv.dash.isAdmin"><button v-for="c in m.counts" :key="c.id" class="link small" style="margin-left:6px" @click="removeInvCount(c)" :title="'Remove the ' + c.label + ' check'" :aria-label="'Remove the ' + c.label + ' check'">× {{ m.counts.length > 1 ? c.label : '' }}</button></template></td>
+                    <button v-for="c in m.counts" :key="c.id" class="link small" style="margin-left:6px" @click="removeInvCount(c)" :title="'Remove the ' + c.label + ' check'" :aria-label="'Remove the ' + c.label + ' check'">× {{ m.counts.length > 1 ? c.label : '' }}</button></td>
                 </tr>
               </tbody>
             </table>
@@ -70,8 +70,7 @@
   <!-- ------------------------------ UPLOAD ------------------------------ -->
   <template v-if="inv.sub === 'upload'">
     <div class="row"><h1>Upload counts</h1></div>
-    <div v-if="!invCanEdit" class="banner warn">Only an administrator or an inventory reviewer can upload counts.</div>
-    <div v-else class="card" style="display:flex;flex-direction:column;gap:12px">
+    <div class="card" style="display:flex;flex-direction:column;gap:12px">
       <p class="muted" style="margin:0">Once a store has finished its review in Inventory Audit, export the same <b>Inventory Count Item Details</b> from R365 as CSV and upload it here.
         Choose several files at once, one per property and count. Each file is checked on its own; only its totals and the items the rules pick are kept.
         Uploading the same property, count name and month again replaces that check.</p>
@@ -281,7 +280,7 @@
           <div class="muted" style="padding:10px 16px">Days on hand = inventory ÷ the month's daily cost of sales. A drop in inventory is cost of sales bought in earlier months; a rise is purchases not yet used.
             A change of 10% or more of the month's cost moves the cost % noticeably. <template v-if="invRep.pnl.unmatched">Supplies and other accounts with no cost of sales line ({{ money(invRep.pnl.unmatched) }}) are left out.</template></div>
         </div>
-        <div class="card flush" v-else-if="!boot.inventoryOnly">
+        <div class="card flush" v-else>
           <div class="head"><h2>Against the P&amp;L</h2></div>
           <p class="muted" style="padding:0 16px">No P&amp;L for {{ monthLabel(invRep.period) }} is on file for this property yet. Upload it to see days on hand.</p>
         </div>
