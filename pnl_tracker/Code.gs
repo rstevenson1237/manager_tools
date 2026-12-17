@@ -28,12 +28,15 @@
  *                  items with a recipe flag and a Toast flag and price, the
  *                  liquor cost guidelines, the checks, the import files
  *     MenuAuditApi.gs  menu audit endpoints (uploads, flags, guidelines, report)
+     Payroll.gs   the pay period payroll review: Toast (POS) against PDP (tip
+                  share and payroll connector); reads the four exports, runs the checks
+     PayrollApi.gs  payroll endpoints (dashboard, upload, report, settings)
  *     Code.gs      this file: setup, access, settings, read endpoints
- *   Parse/Budget/Store/Analysis/Review/InventoryRules/InventoryCheck/Labor/MenuAudit use no
+ *   Parse/Budget/Store/Analysis/Review/InventoryRules/InventoryCheck/Labor/MenuAudit/Payroll use no
  *   Apps Script services,
  *   so tests/ runs them in Node against sample exports. Index.html is the
  *   page shell; each tab is a <Tab>View.html template and a <Tab>Script.html
- *   mixin (Pnl, Budget, Upload, Inventory, Labor), plus SettingsView.html and
+ *   mixin (Pnl, Budget, Upload, Inventory, Labor, MenuAudit, Payroll), plus SettingsView.html and
  *   QuestionsScript.html, all pulled in with include().
  *
  * ACCESS
@@ -50,7 +53,8 @@ const DEFAULT_GLOBAL_ADMINS = ['robert.stevenson@atlasrestaurantgroup.com'];
 const TEXT_COLUMNS = { actuals: [1, 2, 3, 10], detail: [1, 2, 3, 4], budget: [2, 4], uploads: [1],
   invChecks: [1, 2, 3, 4, 5, 6, 7, 18], invFlags: [1, 2, 3, 4, 5, 6, 16, 17, 18],
   laborWeeks: [1, 2, 3, 4, 5, 16, 17, 18, 19], laborJobs: [1, 2, 3], laborItems: [1, 2, 3, 4, 5, 6, 11],
-  bevAudit: [1, 2, 3, 6, 7, 8, 9, 10, 11, 13], bevGuide: [1, 2, 3] };
+  bevAudit: [1, 2, 3, 6, 7, 8, 9, 10, 11, 13], bevGuide: [1, 2, 3],
+  payPeriods: [1, 2, 3, 9], payToast: [1, 2, 3, 12], payPayments: [1, 2, 3, 4, 7, 8], payPdp: [1, 2, 3, 4, 5, 6, 9, 11, 12] };
 
 /**
  * The layout of the data workbook this code writes. When the stored layout is

@@ -8,7 +8,9 @@ whole portfolio side by side. **Operating income is the headline number.**
 The **Inventory** tab is the regional check of each property's month-end
 inventory count (section 6). The **Labor** tab is the weekly sales and labor
 review (section 7). The **Menu audit** tab checks each property's beverage
-items and prices across R365 and Toast (section 9).
+items and prices across R365 and Toast (section 9). The **Payroll** tab
+checks each property's pay period between Toast and PDP before payroll is
+submitted (section 10).
 
 It is built the same way as `inventory_audit` and `payroll_audit`: a
 standalone Apps Script project, Vue 3 from a CDN, no build step, and
@@ -86,6 +88,11 @@ embeddable in Google Sites.
    and *Inventory* (reviewers) rows from `_Config`. Copy any of these tabs
    elsewhere first if you want to keep what is in them.
 
+13. Adding the payroll review: add `Payroll.gs`, `PayrollApi.gs` and the HTML
+   files `PayrollView` and `PayrollScript`, replace `Code.gs`, `Store.gs` and
+   `Index`. Nothing to run: the four *Payroll* tabs are made by the first
+   upload (or by running **`setup()`** once more).
+
 Properties register themselves the first time an upload contains them
 (code and name come from R365, e.g. `ARG1M - Bygone`). Rename or hide them
 in Settings.
@@ -138,6 +145,7 @@ app rewrites them.
 | `Monthly Facts` | One row per property and month, built by the app from the other tabs: the P&L lines trends need (actual and budget), labor from the weekly exports, inventory check totals and the menu audit snapshot. Trends read only this. |
 | `Bev Audit` | The menu audit: one row per beverage item in each property's latest R365 inventory, with Recipe Linked, Toast, Toast Button, Toast Price and Added, when the item first appeared (section 9). |
 | `Bev Guidelines` | The menu audit's pricing guidelines. |
+| `Payroll Periods`, `Payroll Toast`, `Payroll Payments`, `Payroll PDP` | The payroll review: **one pay period per property**. One row per property (dates, files, Sales Summary totals, settings, PDP daily totals typed in, the dashboard's summary), plus that period's rows of the three exports (section 10). |
 | `_Config` (hidden) | Properties, flag rule, labor locations and job code groups. |
 
 ### Reading and the cache
@@ -650,7 +658,90 @@ not use, 1 oz / 3 oz offered, unit sizes). The wine and beer percentages
 start as placeholders (bottle 30%, glass 25%, beer 25%, draft 22%): set each
 property's own.
 
-## 10. Code layout
+## 10. Payroll review
+
+The **Payroll** tab checks a property's pay period between the two platforms
+before payroll is submitted: **Toast** (the POS: hours, tips, gratuity) and
+**PDP** (Payday Portal: tip sharing and the payroll connector). It replaces
+the operator's totals sheet and the internal *Master Payroll Audit* template:
+every formula of the template is in it, and it goes further, naming the
+employee, week or day behind each difference. It runs at regional level: the
+region uploads each property's files, reads the report and copies the
+questions to the operator.
+
+### What to upload
+
+Choose all four at once, or one at a time to replace one. Each file is
+recognised by its columns.
+
+| File | From | Used for |
+|---|---|---|
+| Toast **Payroll Export** (`PayrollExport_<from>-<to>.csv`) | Toast → Labor → Payroll Export | Hours, rate, tips and gratuity per employee and job. The older Labor Summary (hours only) also works. |
+| Toast **Payment Details** (`PaymentDetails_<from>-<to>.csv`) | Toast → Sales → Payments, with Order Date, Server, Tip, Gratuity, Status, Type | The tip pool, day by day |
+| Toast **Sales Summary** (`.zip`, or its CSVs) | Toast → Sales summary | Proves the payment details are complete. The .zip is opened in the browser. |
+| PDP **grid export** (`export_from_grid_export_….csv`) | Payday Portal, current payroll | Hours (regular R, overtime O) and tip share (T) per employee, rate and FLSA week |
+
+The pay period comes from the dates in the Toast file names (or the payment
+details' own days). **Only one pay period per property is kept.** Uploading a
+file for a new period starts that period: the preview says which files of
+the old one will be removed. The property's settings are kept. Remove a
+period by hand in **Upload**.
+
+Payments with no tip and no gratuity are not kept (about 20% of rows).
+
+### The checks
+
+Each finding is **To fix** (wrong: put it right before payroll is submitted),
+**To check** (likely wrong, or needs a look) or **For information**.
+
+| Area | Check | Level |
+|---|---|---|
+| Files | A file missing; files for different dates; the Sales Summary with days outside the period | Fix |
+| Files | Payment details tips and gratuity against the Sales Summary (must agree to the cent, or every tip check below is off) | Fix |
+| Tip pool | **PDP's tip share against Toast, by FLSA week**: Toast's tips and gratuity for the week's business days (5am to 5am; captured or authorized; every payment type) less 2% withholding. Off by more than $1 → the week, and with PDP's daily totals typed in, the day to re-sync | Fix |
+| Tip pool | Tips on declined or voided payments; payments outside the period | Info |
+| Tip pool | Tips Toast's payroll export gives to nobody (online ordering; a tip paid while nobody was clocked in, matched to the one payment of that amount) | Info |
+| Hours | In Toast but not PDP; in PDP but not Toast; total hours or overtime that differ | Fix |
+| Hours | Names spelled differently (read as one person: a middle name added, or a typo); pay rate differs; paid under another company code | Check |
+| Pay rules | **Tip credit**: in an FLSA week, hours at a tipped wage plus PDP's tip share must reach the minimum wage; the make-up pay is shown | Fix |
+| Pay rules | Overtime at a tipped wage (1.5 × minimum wage less the tip credit); overtime with more than one rate (half the week's average rate) | Check |
+| Pay rules | PDP's *default position* applied (the Toast job is not mapped in PDP, so the tip share points may be wrong) | Check for tipped employees, info for others |
+| 2% add-back | The template's "2% withholding addition for payroll": 2% of tips and gratuity on cash, house account and other payments. A pool terminal's (or online ordering's) amount is split equally among the employees in the jobs ticked on the report | Check until every pool has jobs, then info |
+
+Ghost jobs (bar and event terminals that clock in to pool tips: a job named
+*Ghost*, or a name like "AM BAR, AM BAR") are listed apart and never flagged.
+
+On a real pay period (one property, two weeks) the tip pool tied to the cent
+in week 1 and within 3 cents in week 2, and hours tied for all 41 employees.
+The review still found tip credit shortfalls in a slow week for bussers and
+runners, overtime paid at a tipped rate, staff paid under two other company
+codes, and $221.50 of tips Toast's payroll export gave to nobody.
+
+### The report
+
+- **What needs attention**: the findings, fixes first, each with a circle
+  for the copied questions (fixes start ticked, checks unticked; see
+  section 8). **Copy the questions** gives the text for the operator.
+- **Tip pool by week**, and **by day** with an input for PDP's daily total
+  (PDP dashboard → Calculated Data → Totals daily). These are saved with the
+  period.
+- **Against the Sales Summary**: tips, gratuity, tips withheld.
+- **Hours by employee**: Toast and PDP hours and overtime, company code, PDP
+  tip share, status. Shows only employees with something to look at, unless
+  unticked.
+- **2% add-back**: per server, with the jobs that share each pool.
+
+The **Dashboard** has one row per property: the period, which files are on
+file, how many to fix and check, PDP's tip share against Toast, and how many
+employees matched.
+
+### Settings (per property)
+
+PDP company code (blank: the code most PDP rows carry), **minimum wage**
+(default $15.00, Maryland; set each property's own), withholding (2%), hours
+and tip pool tolerances (0.1 h, $1 a week) and days in the pay period (14).
+
+## 11. Code layout
 
 | File | Role | Uses Apps Script services? |
 |---|---|---|
@@ -676,7 +767,10 @@ property's own.
 | `MenuAudit.gs` | Menu audit: reads each export, sets the item flags, prices, runs the checks, builds the files | No |
 | `MenuAuditApi.gs` | Menu audit endpoints: uploads, flags by hand, guidelines, report | Yes |
 | `MenuAuditView.html`, `MenuAuditScript.html` | The Menu audit tab | — |
-| `QuestionsScript.html` | Questions for the property: tick boxes, overview and copied text, shared by four pages | — |
+| `Payroll.gs` | Payroll review: reads the four exports, runs every check | No |
+| `PayrollApi.gs` | Payroll endpoints: dashboard, upload (one pay period per property), report, settings, PDP daily totals | Yes |
+| `PayrollView.html`, `PayrollScript.html` | The Payroll tab (opens the Sales Summary .zip in the browser) | — |
+| `QuestionsScript.html` | Questions for the property: tick boxes, overview and copied text, shared by five pages | — |
 
 ### Tests
 
@@ -698,7 +792,9 @@ services. The made-up count exports are in `inventory_audit/tests/sample.js`.
 The labor tests (`tests/labor_tests.js`, also run by the same command) use
 made-up exports in R365's layout from `tests/labor_sample.js`. The menu
 audit tests (`tests/menu_audit_tests.js`) use the made-up inventory, Toast
-and menu item files in `tests/menu_audit_sample.js`.
+and menu item files in `tests/menu_audit_sample.js`. The payroll tests
+(`tests/payroll_tests.js`) use made-up exports in Toast's and PDP's layouts
+from `tests/payroll_sample.js`, with each problem planted once.
 
 To click through the app without deploying, build a preview page. It runs
 every `.gs` file in the browser against the same stand-in:
