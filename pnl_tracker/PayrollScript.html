@@ -5,7 +5,7 @@
    * Toast payroll export, payment details and sales summary, and PDP's grid
    * export. Dashboard: every property's period at a glance. Report: one
    * property's findings, the tip pool by week and day, hours by employee, the
-   * 2% add-back. Upload: choose the files (a .zip is opened here). Settings:
+   * company minimum wage and 2% withholding. Upload: choose the files (a .zip is opened here). Settings:
    * the property's company code, minimum wage and tolerances. */
   const PR_LEVEL_LABELS = { fix: 'To fix', check: 'To check', info: 'For information' };
   const PR_LEVEL_BADGE = { fix: 'trend', check: 'preliminary', info: 'spike' };
@@ -14,7 +14,7 @@
     toast: 'Toast → Reports → Labor → Payroll Export, the pay period\'s dates, CSV.',
     payments: 'Toast → Reports → Sales → Payments → Payment details, the pay period\'s dates, with Order Date, Server, Tip, Gratuity, Status and Type.',
     pdp: 'Payday Portal → Payroll → export the grid (export_from_grid_export…csv), the current payroll.',
-    sales: 'Toast → Reports → Sales summary, the pay period\'s dates, download (.zip).'
+    sales: 'Optional. Toast → Reports → Sales summary, the pay period\'s dates, download (.zip as it comes).'
   };
   const prDollar = v => v == null || isNaN(v) ? '—' : (v < -0.004 ? '−' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const prSigned = v => v == null || isNaN(v) ? '—' : (v > 0.004 ? '+' : v < -0.004 ? '−' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -79,6 +79,7 @@
         const r = this.prReview; if (!r) return [];
         return this.pr.onlyIssues ? r.people.filter(p => p.level !== 'ok') : r.people;
       },
+      prTopUpPeople() { return this.prReview ? new Set(this.prReview.topUp.rows.map(r => r.name)).size : 0; },
       prTotals() {
         const h = this.pr.home; if (!h) return null;
         const t = { props: 0, ready: 0, fix: 0, check: 0, missing: 0 };
@@ -217,7 +218,7 @@
       /* ---------- settings ---------- */
       prCleanSet(s) {
         return { coCode: String(s.coCode || '').trim().toUpperCase(), minWage: Number(s.minWage), withholdPct: s.withholdPctShown != null ? Number(s.withholdPctShown) / 100 : Number(s.withholdPct),
-          hoursTol: Number(s.hoursTol), poolTol: Number(s.poolTol), periodDays: Number(s.periodDays), pools: s.pools || {} };
+          hoursTol: Number(s.hoursTol), poolTol: Number(s.poolTol), periodDays: Number(s.periodDays) };
       },
       async prSaveSettings(extra) {
         this.pr.setSaving = true;
@@ -229,26 +230,13 @@
         } catch (err) { this.toast(err.message, 'error'); }
         this.pr.setSaving = false;
       },
-      prPoolHas(row, job) { return (row.jobs || []).indexOf(job) !== -1; },
-      prTogglePoolJob(row, job) {
-        const jobs = (row.jobs || []).slice();
-        const i = jobs.indexOf(job);
-        if (i === -1) jobs.push(job); else jobs.splice(i, 1);
-        const pools = Object.assign({}, this.pr.set.pools || {});
-        pools[row.key] = jobs;
-        this.pr.set.pools = pools;
-        this.prSaveSettings({ pools });
-      },
 
       /* ---------- copy ---------- */
-      prAddBackText() {
-        const a = this.prReview.addBack;
-        const lines = ['2% add-back for payroll · ' + this.prPropName(this.prReview.property) + ' · ' + this.prReview.label, ''];
-        a.rows.forEach(r => {
-          lines.push(r.server + ': ' + prDollar(r.amount) + (r.pool ? ' (' + (r.jobs.join(' / ') || 'no jobs chosen') + ')' : ''));
-          if (r.pool) r.to.forEach(t => lines.push('   ' + t.name + ': ' + prDollar(t.amount)));
-        });
-        lines.push('', 'Total: ' + prDollar(a.total));
+      prTopUpText() {
+        const t = this.prReview.topUp, mw = this.prReview.settings.minWage;
+        const lines = ['Below the $' + mw.toFixed(2) + ' company minimum · ' + this.prPropName(this.prReview.property) + ' · ' + this.prReview.label, ''];
+        t.rows.forEach(r => lines.push(r.name + ', ' + r.weekLabel + ': ' + r.hours.toFixed(2) + ' h, $' + r.rate.toFixed(2) + ' an hour with tips. Top-up ' + prDollar(r.amount)));
+        lines.push('', 'Total: ' + prDollar(t.total));
         return lines.join('\n');
       },
       async prCopyText(text) {

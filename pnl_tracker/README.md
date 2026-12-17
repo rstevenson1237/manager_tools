@@ -671,14 +671,15 @@ questions to the operator.
 
 ### What to upload
 
-Choose all four at once, or one at a time to replace one. Each file is
+Choose them all at once, or one at a time to replace one. Three are needed;
+the Sales Summary is optional. Each file is
 recognised by its columns.
 
 | File | From | Used for |
 |---|---|---|
 | Toast **Payroll Export** (`PayrollExport_<from>-<to>.csv`) | Toast → Labor → Payroll Export | Hours, rate, tips and gratuity per employee and job. The older Labor Summary (hours only) also works. |
 | Toast **Payment Details** (`PaymentDetails_<from>-<to>.csv`) | Toast → Sales → Payments, with Order Date, Server, Tip, Gratuity, Status, Type | The tip pool, day by day |
-| Toast **Sales Summary** (`.zip`, or its CSVs) | Toast → Sales summary | Proves the payment details are complete. The .zip is opened in the browser. |
+| Toast **Sales Summary** (`.zip` as exported, or its CSVs). **Optional** | Toast → Sales summary | Proves the payment details are complete (no filter left on in the export). The .zip is opened in the browser. |
 | PDP **grid export** (`export_from_grid_export_….csv`) | Payday Portal, current payroll | Hours (regular R, overtime O) and tip share (T) per employee, rate and FLSA week |
 
 The pay period comes from the dates in the Toast file names (or the payment
@@ -696,26 +697,29 @@ Each finding is **To fix** (wrong: put it right before payroll is submitted),
 
 | Area | Check | Level |
 |---|---|---|
-| Files | A file missing; files for different dates; the Sales Summary with days outside the period | Fix |
+| Files | A required file missing; files for different dates; the Sales Summary with days outside the period | Fix |
+| Files | No Sales Summary uploaded | Info |
 | Files | Payment details tips and gratuity against the Sales Summary (must agree to the cent, or every tip check below is off) | Fix |
 | Tip pool | **PDP's tip share against Toast, by FLSA week**: Toast's tips and gratuity for the week's business days (5am to 5am; captured or authorized; every payment type) less 2% withholding. Off by more than $1 → the week, and with PDP's daily totals typed in, the day to re-sync | Fix |
 | Tip pool | Tips on declined or voided payments; payments outside the period | Info |
 | Tip pool | Tips Toast's payroll export gives to nobody (online ordering; a tip paid while nobody was clocked in, matched to the one payment of that amount) | Info |
 | Hours | In Toast but not PDP; in PDP but not Toast; total hours or overtime that differ | Fix |
-| Hours | Names spelled differently (read as one person: a middle name added, or a typo); pay rate differs; paid under another company code | Check |
-| Pay rules | **Tip credit**: in an FLSA week, hours at a tipped wage plus PDP's tip share must reach the minimum wage; the make-up pay is shown | Fix |
-| Pay rules | Overtime at a tipped wage (1.5 × minimum wage less the tip credit); overtime with more than one rate (half the week's average rate) | Check |
+| Hours | Paid under another company code | Fix |
+| Hours | Names spelled differently (read as one person: a middle name added, or a typo); pay rate differs | Check |
+| Pay rules | **Company minimum wage** ($16): in an FLSA week, hours paid below it plus PDP's tip share must reach it. Lists each employee and the top-up payroll pays (the top-up itself is made on the payroll side) | Info, with its own table |
+| Pay rules | Overtime in Toast not paid at 1.5 × the job's own rate (tipped rates included) | Fix |
+| Pay rules | Overtime in a week worked at more than one rate (shows what the week's average rate would pay) | Check |
 | Pay rules | PDP's *default position* applied (the Toast job is not mapped in PDP, so the tip share points may be wrong) | Check for tipped employees, info for others |
-| 2% add-back | The template's "2% withholding addition for payroll": 2% of tips and gratuity on cash, house account and other payments. A pool terminal's (or online ordering's) amount is split equally among the employees in the jobs ticked on the report | Check until every pool has jobs, then info |
+| 2% withholding | The 2% withheld from tips and gratuity, by payment type, to explain why PDP's tip share is below Toast's tips. Kept on every type to cover card fees (Other was likely paid by card at some point); nothing is paid back | Info |
 
 Ghost jobs (bar and event terminals that clock in to pool tips: a job named
 *Ghost*, or a name like "AM BAR, AM BAR") are listed apart and never flagged.
 
 On a real pay period (one property, two weeks) the tip pool tied to the cent
 in week 1 and within 3 cents in week 2, and hours tied for all 41 employees.
-The review still found tip credit shortfalls in a slow week for bussers and
-runners, overtime paid at a tipped rate, staff paid under two other company
-codes, and $221.50 of tips Toast's payroll export gave to nobody.
+The review still found staff paid under two other company codes, $402.79 of
+top-ups to the $16 company minimum (9 employees, mostly bussers and runners),
+and $221.50 of tips Toast's payroll export gave to nobody.
 
 ### The report
 
@@ -729,16 +733,18 @@ codes, and $221.50 of tips Toast's payroll export gave to nobody.
 - **Hours by employee**: Toast and PDP hours and overtime, company code, PDP
   tip share, status. Shows only employees with something to look at, unless
   unticked.
-- **2% add-back**: per server, with the jobs that share each pool.
+- **Below the company minimum**: employee, FLSA week, hours, pay, tip share,
+  rate an hour and top-up. **Copy as text** for payroll.
+- **2% withholding**: by payment type.
 
 The **Dashboard** has one row per property: the period, which files are on
-file, how many to fix and check, PDP's tip share against Toast, and how many
-employees matched.
+file, how many to fix and check, PDP's tip share against Toast, the minimum
+wage top-up, and how many employees matched.
 
 ### Settings (per property)
 
-PDP company code (blank: the code most PDP rows carry), **minimum wage**
-(default $15.00, Maryland; set each property's own), withholding (2%), hours
+PDP company code (blank: the code most PDP rows carry), **company minimum
+wage** (default $16.00), withholding (2%), hours
 and tip pool tolerances (0.1 h, $1 a week) and days in the pay period (14).
 
 ## 11. Code layout

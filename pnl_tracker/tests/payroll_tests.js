@@ -61,7 +61,7 @@ test('payments: a business day runs 5am to 5am', () => {
 
 test('PDP: hours and tip rows, the default position, and the Totals line checked', () => {
   const p = g.prParsePdp_(parse(S.pdpCsv()));
-  same([p.rows.length, p.warnings.length], [21, 0]);
+  same([p.rows.length, p.warnings.length], [22, 0]);
   same([p.rows[0].hcode, p.rows[0].deflt, p.rows[2].acode, p.rows[2].amount], ['R', true, 'T', 300]);
   assert.ok(/do not add up/.test(g.prParsePdp_(parse(S.pdpCsv({ badTotal: true }))).warnings[0]));
 });
@@ -117,7 +117,7 @@ test('hours: missing either side, hours, rates, names and company code', () => {
   assert.ok(/Kay, Mo: Toast 40.00 h at \$18.00; PDP 40.00 h at \$17.00/.test(find(r, 'hours:rates').lines[0]));
   assert.ok(/Toast "Smithe, Johnathan", PDP "Smith Jonathan"/.test(find(r, 'hours:names').lines[0]));
   const c = find(r, 'hours:codeXX9');
-  same([c.level, r.coCode], ['check', 'TS1']);
+  same([c.level, r.coCode], ['fix', 'TS1']);
   assert.ok(/Borrow, Bea/.test(c.lines[1]));
   same(r.ghosts.map(x => x.name), ['BAR, BAR']);
   same([r.summary.employees, r.summary.matched, r.summary.unmatched], [9, 7, 2]);
@@ -125,17 +125,23 @@ test('hours: missing either side, hours, rates, names and company code', () => {
   same([smith.level, smith.status], ['check', ['Name differs']]);
 });
 
-test('pay rules: the tip credit and overtime at a tipped rate', () => {
+test('pay rules: the company minimum wage and overtime', () => {
   const r = review();
-  const t = find(r, 'pay:tipCredit');
-  same([t.level, t.amount], ['fix', 75]);
-  assert.ok(/^Poe, Ann, week 1: 10.00 h at a tipped rate \(\$55.00\) \+ \$20.00 tips = \$7.50 an hour. Make-up pay \$75.00/.test(t.lines[0]));
-  same(t.lines.length, 2);
-  const o = find(r, 'pay:otRate');
-  assert.ok(/Smithe, Johnathan, week 2: 3.00 h overtime at the tipped rate \$3.63: overtime is 1.5 × \$15.00 less the \$11.37 tip credit = \$11.13/.test(o.lines[0]));
-  same(o.amount, 17.06);   // (11.13 − 5.445) × 3
-  // A lower minimum wage clears the shortfall.
-  assert.ok(!find(review({ d: { settings: { minWage: 7.25 } } }), 'pay:tipCredit'));
+  const t = find(r, 'pay:minWage');
+  same([t.level, t.amount, r.topUp.total, r.summary.topUp], ['info', 103.28, 103.28, 103.28]);
+  same(r.topUp.rows.map(x => [x.name, x.week, x.amount]), [['Borrow, Bea', '2', 13.28], ['Poe, Ann', '1', 85], ['Poe, Ann', '2', 5]]);
+  assert.ok(/^2 employees below the \$16.00 company minimum: \$103.28/.test(t.title));
+  assert.ok(/^Poe, Ann, week 1: 10.00 h below \$16.00 paid \$55.00 \+ \$20.00 tip share = \$7.50 an hour. Top-up \$85.00/.test(t.lines[1]));
+  // Overtime at a tipped rate is 1.5 × that rate: Smithe's is right; Roe's Toast overtime is paid at 1 ×.
+  const o = find(r, 'pay:otPay');
+  same([o.level, o.amount, o.lines.length], ['fix', 18, 1]);
+  assert.ok(/^Roe, Rick, Cook: 2.00 h at \$18.00 should pay \$54.00/.test(o.lines[0]));
+  const m = find(r, 'pay:otRate');
+  same([m.level, m.lines.length], ['check', 2]);
+  assert.ok(/^Roe, Rick, week 2: 2.00 h overtime at \$18.00 in a week worked at 2 rates/.test(m.lines[0]));
+  // A lower minimum clears the top-ups.
+  const low = review({ d: { settings: { minWage: 7.25 } } });
+  same([!!find(low, 'pay:minWage'), low.topUp.rows.length], [false, 0]);
 });
 
 test('pay rules: PDP\'s default position', () => {
@@ -148,18 +154,19 @@ test('Toast payroll export against the payments: tips it gives to nobody', () =>
   assert.ok(f.lines.some(l => /^Default Online Ordering: \$5.00 tips not in Toast's payroll export \(no employee/.test(l)));
 });
 
-test('2% add-back: a ghost\'s share goes to the bartenders; online ordering needs jobs chosen', () => {
+test('2% withholding: explained by payment type, nothing paid back', () => {
   const r = review();
-  same(r.addBack.rows.map(x => [x.server, x.amount, x.to.map(t => t.name)]), [['BAR BAR', 2, ['Smithe, Johnathan']], ['Default Online Ordering', 0.1, []]]);
-  same(find(r, 'addback:addback').level, 'check');
-  const r2 = review({ d: { settings: { pools: { 'Default Online Ordering': ['Server', 'Busser'] } } } });
-  same(r2.addBack.rows[1].to, [{ name: 'Borrow, Bea', amount: 0.03 }, { name: 'Doe, Jane', amount: 0.03 }, { name: 'Poe, Ann', amount: 0.03 }]);
-  same(find(r2, 'addback:addback').level, 'info');
+  same(r.withheld.rows.map(x => [x.type, x.base, x.amount]), [['credit', 1150, 23], ['other', 105, 2.1]]);
+  const f = find(r, 'withheld:withheld');
+  same([f.level, f.amount], ['info', 25.1]);
+  same(r.withheld.total, Math.round((r.pool.totals.toast - r.pool.totals.expected) * 100) / 100);
 });
 
 test('missing files and dates that disagree', () => {
   const r = review({ d: { files: { toast: FILES.toast, payments: Object.assign({}, FILES.payments, { start: '2026-10-19', end: '2026-11-01' }) }, sales: null } });
-  same(find(r, 'files:missing').title, 'Not uploaded: PDP payroll export, Toast sales summary');
+  same(find(r, 'files:missing').title, 'Not uploaded: PDP payroll export');
+  same(find(r, 'files:noSales').level, 'info');
+  assert.ok(!find(review(), 'files:noSales'));
   assert.ok(/Toast payment details: Oct 19 – Nov 1, 2026/.test(find(r, 'files:dates').lines[1]));
   assert.ok(!find(r, 'hours:noPdp'), 'no hours check without PDP');
 });
@@ -231,7 +238,7 @@ test('one pay period per property: a new period replaces the old one; settings s
   a.commitPayrollUpload('TST1', next);
   const ss = a.dataSpreadsheet_();
   same(a.readDataRows_(ss, 'payPdp').filter(r => r[0] === 'TST1').length, 0);
-  same(a.readDataRows_(ss, 'payPdp').filter(r => r[0] === 'TST2').length, 21, 'the other property is untouched');
+  same(a.readDataRows_(ss, 'payPdp').filter(r => r[0] === 'TST2').length, 22, 'the other property is untouched');
   const rep = a.getPayrollReport('TST1');
   same([rep.review.start, Object.keys(rep.review.files), rep.settings.minWage], ['2026-11-16', ['payments'], 7.25]);
 });
@@ -249,10 +256,10 @@ test('replacing one file keeps the others; PDP daily totals are saved and used',
 test('remove clears the period but keeps the settings', () => {
   const a = app();
   a.commitPayrollUpload('TST1', allFiles());
-  a.savePayrollSettings('TST1', { coCode: 'ts1', pools: { 'Default Online Ordering': ['Server'] } });
+  a.savePayrollSettings('TST1', { coCode: 'ts1', minWage: 15 });
   a.removePayrollPeriod('TST1');
   const rep = a.getPayrollReport('TST1');
-  same([rep.review, rep.settings.coCode, rep.settings.pools], [null, 'TS1', { 'default online ordering': ['Server'] }]);
+  same([rep.review, rep.settings.coCode, rep.settings.minWage], [null, 'TS1', 15]);
   same(a.readDataRows_(a.dataSpreadsheet_(), 'payPayments').length, 0);
 });
 

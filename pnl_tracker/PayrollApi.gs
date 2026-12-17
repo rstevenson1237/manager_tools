@@ -291,7 +291,7 @@ function getPayrollReport(property) {
     kindLabels: PR_KIND_LABELS, areas: PR_AREAS, updated: rec ? rec.updated : '' });
 }
 
-/** Save a property's settings (company code, minimum wage, tolerances, who shares each pool's add-back). */
+/** Save a property's settings (company code, minimum wage, tolerances). */
 function savePayrollSettings(property, settings) {
   const ss = dataSpreadsheet_();
   requireAdmin_();

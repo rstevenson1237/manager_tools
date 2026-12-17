@@ -31,20 +31,21 @@
 const PR_KINDS = ['toast', 'payments', 'pdp', 'sales'];
 const PR_KIND_LABELS = { toast: 'Toast payroll export', payments: 'Toast payment details', pdp: 'PDP payroll export', sales: 'Toast sales summary' };
 const PR_LEVELS = ['fix', 'check', 'info'];
-const PR_AREAS = { files: 'Files', tips: 'Tip pool', hours: 'Hours and employees', pay: 'Pay rules', addback: '2% add-back' };
+const PR_AREAS = { files: 'Files', tips: 'Tip pool', hours: 'Hours and employees', pay: 'Pay rules', withheld: '2% withholding' };
 /** Defaults for a property's settings. Every one can be changed per property. */
 const PR_DEFAULTS = {
   coCode: '',          // PDP company code; blank = the code most of the PDP rows carry
-  minWage: 15,         // the state minimum wage, for the tip credit checks (Maryland: $15.00)
+  minWage: 16,         // the company minimum: hours below it, with tips, must reach it each FLSA week
   withholdPct: 0.02,   // taken from tips and gratuity before they are shared
   hoursTol: 0.1,       // hours: differences up to this are rounding
   poolTol: 1,          // tip pool: $ per week treated as rounding
-  periodDays: 14,
-  pools: {}            // server name key → job titles that share its 2% add-back
+  periodDays: 14
 };
+/** Files a pay period needs. The Sales Summary is optional: it only proves the payment details are complete. */
+const PR_REQUIRED = ['toast', 'payments', 'pdp'];
 const PR_COUNTED_STATUS = { CAPTURED: true, AUTHORIZED: true };
 const PR_TIP_CODES = { T: true };
-const PR_ADDBACK_TYPES = { other: true, cash: true, house: true };
+const PR_TYPE_LABELS = { credit: 'Credit and debit cards', gift: 'Gift cards', other: 'Other', cash: 'Cash', house: 'House accounts' };
 const PR_DAY_CUTOFF_HOURS = 5;
 const PR_DEFAULT_NOTE = /default position/i;
 
@@ -342,19 +343,13 @@ function prPdpFromRow_(r) {
 function prCleanSettings_(s) {
   s = s && typeof s === 'object' ? s : {};
   const num = function (v, min, max, d) { const n = Number(v); return v !== '' && v != null && isFinite(n) && n >= min && n <= max ? n : d; };
-  const pools = {};
-  Object.keys(s.pools && typeof s.pools === 'object' ? s.pools : {}).forEach(function (k) {
-    const jobs = (Array.isArray(s.pools[k]) ? s.pools[k] : []).map(prTrim_).filter(Boolean);
-    pools[prNameKey_(k)] = jobs;
-  });
   return {
     coCode: prTrim_(s.coCode).toUpperCase(),
     minWage: num(s.minWage, 0, 100, PR_DEFAULTS.minWage),
     withholdPct: num(s.withholdPct, 0, 0.2, PR_DEFAULTS.withholdPct),
     hoursTol: num(s.hoursTol, 0, 5, PR_DEFAULTS.hoursTol),
     poolTol: num(s.poolTol, 0, 100, PR_DEFAULTS.poolTol),
-    periodDays: Math.round(num(s.periodDays, 7, 31, PR_DEFAULTS.periodDays)),
-    pools: pools
+    periodDays: Math.round(num(s.periodDays, 7, 31, PR_DEFAULTS.periodDays))
   };
 }
 
@@ -380,7 +375,11 @@ function prBuildReview_(d) {
   };
 
   /* ---------- files ---------- */
-  const missing = PR_KINDS.filter(function (k) { return !has(k); });
+  const missing = PR_REQUIRED.filter(function (k) { return !has(k); });
+  if (!has('sales') && has('payments')) {
+    add({ key: 'noSales', level: 'info', area: 'files', title: 'No Sales Summary: the payment details are not proven complete',
+      lines: ['Optional. Upload the Sales Summary (.zip as exported) to confirm the payment details hold every tip and gratuity: a filter left on in the export would otherwise go unnoticed.'] });
+  }
   if (missing.length) {
     add({ key: 'missing', level: 'fix', area: 'files', title: 'Not uploaded: ' + missing.map(function (k) { return PR_KIND_LABELS[k]; }).join(', '),
       lines: ['The checks that need ' + (missing.length === 1 ? 'it' : 'them') + ' are skipped until ' + (missing.length === 1 ? 'it is' : 'they are') + ' uploaded.'] });
@@ -452,23 +451,22 @@ function prBuildReview_(d) {
   if (has('toast') && has('pdp')) prHoursFindings_(people, st, coCode, d.codeOwners || {}, add);
 
   /* ---------- pay rules (PDP's hours and tips by FLSA week) ---------- */
-  if (has('pdp')) prPayRuleFindings_(people, st, add, has('toast'));
+  const topUp = has('pdp') ? prPayRuleFindings_(people, st, add) : { rows: [], total: 0 };
+  if (has('toast')) prToastOtFinding_(d.toast || [], add);
 
   /* ---------- tips Toast's payroll export leaves out ---------- */
   if (has('payments') && has('toast') && (d.toast || []).some(function (r) { return r.tips || r.grat; })) {
     prUnassignedFinding_(d.payments || [], d.toast || [], start, weekOf, add);
   }
 
-  /* ---------- 2% add-back ---------- */
-  const addBack = prAddBack_(d.payments || [], d.toast || [], st, start ? function (day) { return !!weekOf(day); } : null);
-  if (has('payments') && addBack.total > 0) {
-    const open = addBack.rows.filter(function (r) { return r.needsJobs; });
-    add({ key: 'addback', level: open.length ? 'check' : 'info', area: 'addback', amount: addBack.total,
-      title: '2% add-back for payroll: ' + prMoney_(addBack.total),
-      lines: ['The 2% withheld from house charges, cash and other payments (no card fee to cover) goes back to the employees through payroll.']
-        .concat(addBack.rows.map(function (r) {
-          return r.server + ': ' + prMoney_(r.amount) + (r.needsJobs ? ' — choose the jobs that share it' : r.to.length > 1 ? ' shared by ' + r.to.length + ' ' + r.jobs.join(' / ') + ' (' + prMoney_(r.to[0].amount) + ' each)' : '');
-        })) });
+  /* ---------- 2% withholding: explained, not paid back ---------- */
+  const withheld = prWithheld_(d.payments || [], st, start ? function (day) { return !!weekOf(day); } : null);
+  if (has('payments') && withheld.total > 0) {
+    const pct = Math.round(st.withholdPct * 1000) / 10 + '%';
+    add({ key: 'withheld', level: 'info', area: 'withheld', amount: withheld.total,
+      title: pct + ' withheld from tips and gratuity: ' + prMoney_(withheld.total),
+      lines: ['Why PDP\'s tip share is below Toast\'s tips. Withheld from every payment type to cover card fees; nothing is paid back.']
+        .concat(withheld.rows.map(function (r) { return r.label + ': ' + prMoney_(r.base) + ' tips and gratuity, ' + prMoney_(r.amount) + ' withheld' + (r.type === 'other' ? ' (likely paid by card at some point)' : '') + '.'; })) });
   }
 
   findings.sort(function (a, b) { return PR_LEVELS.indexOf(a.level) - PR_LEVELS.indexOf(b.level); });
@@ -479,11 +477,11 @@ function prBuildReview_(d) {
   return {
     property: d.property, start: start, end: end, label: start ? prSpanLabel_(start, end) : '', settings: st, coCode: coCode,
     files: files, missing: missing, findings: findings, counts: counts,
-    pool: pool, people: people.list.map(prPersonOut_), ghosts: people.ghosts, salesTie: salesTie, addBack: addBack,
+    pool: pool, people: people.list.map(prPersonOut_), ghosts: people.ghosts, salesTie: salesTie, withheld: withheld, topUp: topUp,
     summary: {
       start: start, end: end, fix: counts.fix, check: counts.check, info: counts.info, missing: missing,
       poolToast: pool.totals.expected, poolPdp: pool.totals.pdp, poolDiff: pool.totals.pdp == null ? null : prRound_(pool.totals.pdp - pool.totals.expected),
-      employees: people.list.length, matched: matched.length, hoursOff: prRound_(hoursOff),
+      topUp: topUp.total, employees: people.list.length, matched: matched.length, hoursOff: prRound_(hoursOff),
       unmatched: people.list.filter(function (p) { return !(p.toast && p.pdp); }).length
     }
   };
@@ -716,19 +714,19 @@ function prHoursFindings_(people, st, coCode, codeOwners, add) {
   }
   Object.keys(codes).sort().forEach(function (c) {
     const list = codes[c];
-    add({ key: 'code' + c, level: 'check', area: 'hours', title: list.length + ' employee' + (list.length === 1 ? ' is' : 's are') + ' paid under company code ' + c + (codeOwners[c] ? ' (' + codeOwners[c] + ')' : ''),
+    add({ key: 'code' + c, level: 'fix', area: 'hours', title: list.length + ' employee' + (list.length === 1 ? ' is' : 's are') + ' paid under company code ' + c + (codeOwners[c] ? ' (' + codeOwners[c] + ')' : ''),
       amount: list.reduce(function (s, x) { return s + x.pdp.tips; }, 0),
-      lines: ['This property\'s code is ' + coCode + '. Borrowed staff are paid by their home store: check that is intended.']
+      lines: ['This property\'s code is ' + coCode + '. Move these hours to ' + coCode + ' in PDP, or confirm the employee was lent to the property and is paid by their home store.']
         .concat(list.map(function (x) { return x.name + ': ' + pHrs(x.pdp) + ', ' + prMoney_(x.pdp.tips) + ' tip share.'; })) });
   });
 }
 
 /**
- * PDP's own rows, week by week: the tip credit (a tipped wage plus tips must
- * reach the minimum wage), overtime at a tipped wage, overtime with more than
- * one rate, and PDP's default position.
+ * PDP's own rows, week by week: the company minimum wage (hours paid below it,
+ * with the tip share, must reach it), overtime with more than one rate, and
+ * PDP's default position. Returns the minimum wage top-ups for the report.
  */
-function prPayRuleFindings_(people, st, add, withToast) {
+function prPayRuleFindings_(people, st, add) {
   const mw = st.minWage;
   const short = [], otRows = [], deflt = [], other = {};
   people.list.forEach(function (x) {
@@ -739,45 +737,41 @@ function prPayRuleFindings_(people, st, add, withToast) {
       const w = p.weeks[wk];
       if (mw && w.tipped > 0.005) {
         const need = mw * w.tipped, got = w.tippedPay + w.tips;
-        if (need - got > 0.5) short.push({ x: x, wk: wk, w: w, gap: prRound_(need - got) });
+        if (need - got > 0.005) short.push({ x: x, wk: wk, w: w, gap: prRound_(need - got) });
       }
-      if (w.ot > 0.005) {
-        const rates = Object.keys(w.rates);
-        const otAt = Object.keys(w.otRates).map(Number);
-        const reasons = [];
+      const rates = Object.keys(w.rates);
+      if (w.ot > 0.005 && rates.length > 1) {
+        // Overtime is 1.5 × the employee's rate. With more than one rate in the week, PDP pays it at the
+        // rate of the job the overtime fell in; the weighted average of the week is the other reading.
+        const avg = w.straight / w.hours;
         let gap = 0;
-        otAt.forEach(function (r) {
-          const h = w.otRates[prRate_(r)];
-          if (mw && r < mw) {
-            const due = 1.5 * mw - (mw - r);
-            reasons.push(prHrs_(h) + ' h overtime at the tipped rate $' + prRate_(r) + ': overtime is 1.5 × $' + prRate_(mw) + ' less the $' + prRate_(mw - r) + ' tip credit = $' + prRate_(due) + ' an hour, not 1.5 × $' + prRate_(r) + ' = $' + prRate_(1.5 * r));
-            gap += (due - 1.5 * r) * h;
-          }
-        });
-        if (rates.length > 1) {
-          const avg = w.straight / w.hours;
-          reasons.push('worked at ' + rates.length + ' rates ($' + rates.sort(function (a, b) { return a - b; }).join(', $') + ') this week: the overtime premium is half the week\'s average rate ($' + prRate_(avg) + '), not half of one job\'s rate');
-          otAt.forEach(function (r) { if (avg > r && !(mw && r < mw)) gap += 0.5 * (avg - r) * w.otRates[prRate_(r)]; });
-        }
-        if (reasons.length) otRows.push({ x: x, wk: wk, reasons: reasons, gap: prRound_(gap) });
+        Object.keys(w.otRates).forEach(function (r) { if (avg > +r) gap += 0.5 * (avg - r) * w.otRates[r]; });
+        otRows.push({ x: x, wk: wk, gap: prRound_(gap),
+          reason: prHrs_(w.ot) + ' h overtime at $' + Object.keys(w.otRates).sort(function (a, b) { return a - b; }).join(', $') + ' in a week worked at ' + rates.length + ' rates ($' + rates.sort(function (a, b) { return a - b; }).join(', $') + '; average $' + prRate_(avg) + ')' });
       }
     });
     const dk = Object.keys(p.defaults);
     if (dk.length) deflt.push({ x: x, rates: dk, tipped: p.tips > 0 || dk.some(function (r) { return +r < mw; }) });
   });
   const wkLabel = function (wk) { return wk === 'all' ? 'the period' : 'week ' + wk; };
-  if (short.length) {
-    add({ key: 'tipCredit', level: 'fix', area: 'pay', amount: short.reduce(function (s, r) { return s + r.gap; }, 0),
-      title: 'Tip credit: ' + short.length + ' employee-week' + (short.length === 1 ? '' : 's') + ' below the $' + prRate_(mw) + ' minimum wage',
-      lines: short.map(function (r) {
-        return r.x.name + ', ' + wkLabel(r.wk) + ': ' + prHrs_(r.w.tipped) + ' h at a tipped rate ($' + prMoney_(r.w.tippedPay).slice(1) + ') + ' + prMoney_(r.w.tips) + ' tips = $' + prRate_((r.w.tippedPay + r.w.tips) / r.w.tipped) + ' an hour. Make-up pay ' + prMoney_(r.gap) + '.';
-      }).concat(['Check that payroll adds the make-up pay. Minimum wage used: $' + prRate_(mw) + ' (the property\'s setting).']) });
+  const topUp = short.map(function (r) {
+    return { name: r.x.name, week: r.wk, weekLabel: wkLabel(r.wk), hours: prRound_(r.w.tipped), pay: prRound_(r.w.tippedPay), tips: prRound_(r.w.tips),
+      rate: prRound_((r.w.tippedPay + r.w.tips) / r.w.tipped), amount: r.gap };
+  }).sort(function (a, b) { return a.name.localeCompare(b.name) || String(a.week).localeCompare(String(b.week)); });
+  const total = prRound_(topUp.reduce(function (s, r) { return s + r.amount; }, 0));
+  if (topUp.length) {
+    const who = {}; topUp.forEach(function (r) { who[r.name] = true; });
+    add({ key: 'minWage', level: 'info', area: 'pay', amount: total,
+      title: Object.keys(who).length + ' employee' + (Object.keys(who).length === 1 ? '' : 's') + ' below the $' + prRate_(mw) + ' company minimum: ' + prMoney_(total) + ' to be paid by payroll',
+      lines: topUp.map(function (r) {
+        return r.name + ', ' + r.weekLabel + ': ' + prHrs_(r.hours) + ' h below $' + prRate_(mw) + ' paid ' + prMoney_(r.pay) + ' + ' + prMoney_(r.tips) + ' tip share = $' + prRate_(r.rate) + ' an hour. Top-up ' + prMoney_(r.amount) + '.';
+      }).concat(['The top-up is added on the payroll side; this lists who gets it and how much.']) });
   }
   if (otRows.length) {
     add({ key: 'otRate', level: 'check', area: 'pay', amount: otRows.reduce(function (s, r) { return s + r.gap; }, 0) || null,
-      title: 'Overtime rate to check for ' + otRows.length + ' employee-week' + (otRows.length === 1 ? '' : 's'),
-      lines: otRows.map(function (r) { return r.x.name + ', ' + wkLabel(r.wk) + ': ' + r.reasons.join('; ') + '.' + (r.gap > 0.5 ? ' Up to ' + prMoney_(r.gap) + ' short if paid at the job\'s rate.' : ''); })
-        .concat(withToast ? ['Toast\'s payroll export pays overtime at 1.5 × the job\'s rate. Check the rate PDP and payroll use.'] : []) });
+      title: 'Overtime in a week with more than one rate: ' + otRows.length + ' employee-week' + (otRows.length === 1 ? '' : 's'),
+      lines: otRows.map(function (r) { return r.x.name + ', ' + wkLabel(r.wk) + ': ' + r.reason + '.' + (r.gap > 0.5 ? ' At the average rate it would be ' + prMoney_(r.gap) + ' more.' : ''); })
+        .concat(['Overtime is paid at 1.5 × the rate of the job it falls in. Confirm that is the rate meant for these weeks.']) });
   }
   const tippedDef = deflt.filter(function (r) { return r.tipped; }), restDef = deflt.filter(function (r) { return !r.tipped; });
   const defLine = function (r) {
@@ -797,7 +791,7 @@ function prPayRuleFindings_(people, st, add, withToast) {
   if (oc.length) {
     add({ key: 'otherCodes', level: 'info', area: 'pay', title: 'Other amounts in PDP',
       lines: oc.sort().map(function (c) { return 'Earning code ' + c + ': ' + prMoney_(other[c]) + ' (not counted as tip share).'; }) });
-  }
+  }  return { rows: topUp, total: total };
 }
 
 /** Tips in the payment details that Toast's payroll export does not give to anyone (no employee, or nobody clocked in). */
@@ -834,39 +828,37 @@ function prUnassignedFinding_(payments, toast, start, weekOf, add) {
     lines: lines.concat(['PDP shares tips from the payments, so these are in the pool when the weeks above agree. They explain a difference from Toast\'s payroll report.']) });
 }
 
+/** Toast's payroll export: overtime must be 1.5 × the job's own rate, tipped jobs included. */
+function prToastOtFinding_(toast, add) {
+  const bad = [];
+  toast.forEach(function (r) {
+    if (!(r.ot > 0.005) || !(r.rate > 0)) return;
+    const due = prRound_(1.5 * r.rate * r.ot);
+    if (Math.abs(due - r.otPay) > 0.05) bad.push({ r: r, due: due });
+  });
+  if (!bad.length) return;
+  add({ key: 'otPay', level: 'fix', area: 'pay', amount: bad.reduce(function (s, b) { return s + b.due - b.r.otPay; }, 0),
+    title: 'Overtime not paid at 1.5 × the rate for ' + bad.length + ' job' + (bad.length === 1 ? '' : 's'),
+    lines: bad.map(function (b) {
+      return prDisplayName_(b.r.employee) + ', ' + b.r.job + ': ' + prHrs_(b.r.ot) + ' h at $' + prRate_(b.r.rate) + ' should pay ' + prMoney_(b.due) + ' (1.5 × $' + prRate_(b.r.rate) + ' = $' + prRate_(1.5 * b.r.rate) + ' an hour); Toast shows ' + prMoney_(b.r.otPay) + '.';
+    }) });
+}
+
 /**
- * The template's "2% Withholding Addition for Payroll": 2% of the tips and
- * gratuity on cash, house account and other payments, per server. A pool
- * terminal's amount (or a server with no employee, such as online ordering) is
- * shared equally by the Toast employees in the jobs chosen for it.
+ * The 2% withheld from the tip pool, by payment type. It covers card fees and
+ * is kept on every type: payments under Other were likely paid by card at
+ * some point. Shown only to explain the gap between Toast and PDP.
  */
-function prAddBack_(payments, toast, st, inPeriod) {
+function prWithheld_(payments, st, inPeriod) {
   const by = {};
   payments.forEach(function (p) {
-    if (!PR_COUNTED_STATUS[p.status] || !PR_ADDBACK_TYPES[prPaymentType_(p.type)] || (!p.tip && !p.grat)) return;
+    if (!PR_COUNTED_STATUS[p.status] || (!p.tip && !p.grat)) return;
     if (inPeriod && !inPeriod(p.day)) return;
-    const k = prNameKey_(p.server) || 'no server';
-    const x = by[k] = by[k] || { key: k, server: p.server || '(no server)', base: 0 };
-    x.base += p.tip + p.grat;
+    const t = prPaymentType_(p.type);
+    by[t] = (by[t] || 0) + p.tip + p.grat;
   });
-  const people = {}, jobs = {};
-  toast.forEach(function (r) {
-    if (prIsGhost_(r.employee, r.job)) return;
-    people[prNameKey_(r.employee)] = prDisplayName_(r.employee);
-    (jobs[r.job] = jobs[r.job] || {})[prNameKey_(r.employee)] = prDisplayName_(r.employee);
+  const rows = Object.keys(PR_TYPE_LABELS).filter(function (t) { return by[t]; }).map(function (t) {
+    return { type: t, label: PR_TYPE_LABELS[t], base: prRound_(by[t]), amount: prRound_(by[t] * st.withholdPct) };
   });
-  const rows = Object.keys(by).sort().map(function (k) {
-    const x = by[k];
-    const amount = prRound_(x.base * st.withholdPct);
-    if (people[k]) return { key: k, server: x.server, base: prRound_(x.base), amount: amount, to: [{ name: people[k], amount: amount }], jobs: [], pool: false };
-    let chosen = st.pools[k];
-    if (!chosen) chosen = /\bbar\b/i.test(x.server) ? Object.keys(jobs).filter(function (j) { return /bartender/i.test(j); }) : [];
-    const who = {};
-    chosen.forEach(function (j) { Object.keys(jobs[j] || {}).forEach(function (pk) { who[pk] = jobs[j][pk]; }); });
-    const names = Object.keys(who).sort(function (a, b) { return who[a].localeCompare(who[b]); });
-    const each = names.length ? prRound_(amount / names.length) : 0;
-    return { key: k, server: x.server, base: prRound_(x.base), amount: amount, pool: true, jobs: chosen, guessed: !st.pools[k],
-      to: names.map(function (pk) { return { name: who[pk], amount: each }; }), needsJobs: !names.length };
-  });
-  return { rows: rows, total: prRound_(rows.reduce(function (s, r) { return s + r.amount; }, 0)), jobTitles: Object.keys(jobs).sort() };
+  return { rows: rows, base: prRound_(rows.reduce(function (s, r) { return s + r.base; }, 0)), total: prRound_(rows.reduce(function (s, r) { return s + r.amount; }, 0)) };
 }

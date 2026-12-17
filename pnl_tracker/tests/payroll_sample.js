@@ -7,10 +7,11 @@
  *   Gus Ghost       hours in PDP, not in Toast
  *   Ray, Al         40 h in Toast, 38 h in PDP
  *   Kay, Mo         Toast $18.00, PDP $17.00
- *   Smithe, Johnathan  "Smith Jonathan" in PDP; overtime at a tipped rate
- *   Poe, Ann        a busser whose tips do not reach the minimum wage in week 1
- *   Borrow, Bea     paid under another company code (XX9)
- *   BAR, BAR        a ghost terminal pooling bar tips (its Other gratuity is a 2% add-back)
+ *   Smithe, Johnathan  "Smith Jonathan" in PDP; overtime at a tipped rate, paid right (1.5 × $3.63)
+ *   Poe, Ann        a busser whose tips do not reach the $16 company minimum (both weeks)
+ *   Borrow, Bea     paid under another company code (XX9), and below the minimum
+ *   Roe, Rick       overtime paid at his rate, not 1.5 ×, in Toast; a second rate in week 2
+ *   BAR, BAR        a ghost terminal pooling bar tips (one gratuity paid as Other)
  *   week 2          PDP shares $20.00 less than Toast
  */
 const csv = rows => rows.map(r => r.map(v => { const s = String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(',')).join('\n') + '\n';
@@ -20,7 +21,7 @@ const START = '2026-11-02';
 function toastCsv() {
   const H = ['Employee', 'Job Title', 'Regular Hours', 'Overtime Hours', 'Hourly Rate', 'Regular Pay', 'Overtime Pay', 'Total Pay', 'Net Sales', 'Declared Tips',
     'Non-Cash Tips', 'Total Tips', 'Tips Withheld', 'Total Gratuity', 'Employee ID', 'Job Code', 'Location', 'Location Code'];
-  const r = (emp, job, reg, ot, rate, tips, grat, wh, id) => [emp, job, reg, ot, rate.toFixed(2), (reg * rate).toFixed(2), (ot * rate * 1.5).toFixed(2), '', 0, '', tips, tips, wh || 0, grat || 0, id || 'ID' + emp.length, '', 'Sample Grill', ''];
+  const r = (emp, job, reg, ot, rate, tips, grat, wh, id, otPay) => [emp, job, reg, ot, rate.toFixed(2), (reg * rate).toFixed(2), (otPay != null ? otPay : ot * rate * 1.5).toFixed(2), '', 0, '', tips, tips, wh || 0, grat || 0, id || 'ID' + emp.length, '', 'Sample Grill', ''];
   return csv([H,
     r('BAR, BAR', 'Bartender Ghost', 60, 0, 0, 900, 100, 20, ''),
     r('Borrow, Bea', 'Server', 4, 0, 3.63, 0, 0),
@@ -29,7 +30,8 @@ function toastCsv() {
     r('Lee, Sam', 'Host', 10, 0, 17, 0, 0),
     r('Poe, Ann', 'Busser', 20, 0, 5.5, 0, 0),
     r('Ray, Al', 'Dishwasher', 40, 0, 16, 0, 0),
-    r('Roe, Rick', 'Cook', 80, 2, 18, 0, 0),
+    r('Roe, Rick', 'Cook', 80, 2, 18, 0, 0, 0, '', 36),
+    r('Roe, Rick', 'Prep', 2, 0, 20, 0, 0),
     r('Smithe, Johnathan', 'Bartender', 38, 3, 3.63, 0, 0)
   ]);
 }
@@ -39,7 +41,7 @@ const PAYMENTS = [
   ['11/2/26 6:10 PM', 'Jane Doe', 40, 0, 'CAPTURED', 'Credit'],
   ['11/3/26 1:30 AM', 'BAR BAR', 60, 0, 'CAPTURED', 'Credit'],       // business day Nov 2
   ['11/4/26 7:00 PM', 'BAR BAR', 300, 0, 'CAPTURED', 'Credit'],
-  ['11/5/26 8:00 PM', 'BAR BAR', 0, 100, 'CAPTURED', 'Other'],       // an event redemption: 2% add-back
+  ['11/5/26 8:00 PM', 'BAR BAR', 0, 100, 'CAPTURED', 'Other'],       // an event redemption
   ['11/6/26 9:00 PM', 'Jane Doe', 60, 50, 'CAPTURED', 'Credit'],
   ['11/7/26 9:00 PM', 'Jane Doe', 25, 0, 'DENIED', 'Credit'],        // not shared
   ['11/8/26 12:00 PM', 'Default Online Ordering', 5, 0, 'CAPTURED', 'Other'],
@@ -65,16 +67,16 @@ function pdpCsv(over) {
   const w2 = over.week2 == null ? 607.2 : over.week2;
   const rows = [
     hrs('TS1', 'Doe Jane', '000101', 'R', 3.63, 15, '1', 'Default position assignment applied !'), hrs('TS1', 'Doe Jane', '000101', 'R', 3.63, 15, '2'),
-    amt('TS1', 'Doe Jane', '000101', 300, '1'), amt('TS1', 'Doe Jane', '000101', 180, '2'),
+    amt('TS1', 'Doe Jane', '000101', 300, '1'), amt('TS1', 'Doe Jane', '000101', 186, '2'),
     hrs('TS1', 'Kay Mo', '000102', 'R', 17, 40, '1'),
     hrs('TS1', 'Poe Ann', '000103', 'R', 5.5, 10, '1'), hrs('TS1', 'Poe Ann', '000103', 'R', 5.5, 10, '2'),
     amt('TS1', 'Poe Ann', '000103', 20, '1'), amt('TS1', 'Poe Ann', '000103', 100, '2'),
     hrs('TS1', 'Ray Al', '000104', 'R', 16, 38, '1'),
-    hrs('TS1', 'Roe Rick', '000105', 'R', 18, 40, '1'), hrs('TS1', 'Roe Rick', '000105', 'R', 18, 40, '2'), hrs('TS1', 'Roe Rick', '000105', 'O', 18, 2, '2'),
+    hrs('TS1', 'Roe Rick', '000105', 'R', 18, 40, '1'), hrs('TS1', 'Roe Rick', '000105', 'R', 18, 40, '2'), hrs('TS1', 'Roe Rick', '000105', 'O', 18, 2, '2'), hrs('TS1', 'Roe Rick', '000105', 'R', 20, 2, '2'),
     hrs('TS1', 'Smith Jonathan', '000106', 'R', 3.63, 18, '1'), hrs('TS1', 'Smith Jonathan', '000106', 'R', 3.63, 20, '2'), hrs('TS1', 'Smith Jonathan', '000106', 'O', 3.63, 3, '2'),
-    amt('TS1', 'Smith Jonathan', '000106', 282.7, '1'), amt('TS1', 'Smith Jonathan', '000106', 280, '2'),
+    amt('TS1', 'Smith Jonathan', '000106', 282.7, '1'), amt('TS1', 'Smith Jonathan', '000106', 285, '2'),
     hrs('TS1', 'Ghost Gus', '000107', 'R', 16, 5, '2'),
-    hrs('XX9', 'Borrow Bea', '009001', 'R', 3.63, 4, '2'), amt('XX9', 'Borrow Bea', '009001', w2 - 180 - 100 - 280, '2')
+    hrs('XX9', 'Borrow Bea', '009001', 'R', 3.63, 4, '2'), amt('XX9', 'Borrow Bea', '009001', w2 - 186 - 100 - 285, '2')
   ];
   const sumH = rows.reduce((s, r) => s + (Number(r[10]) || 0), 0), sumA = rows.reduce((s, r) => s + (Number(r[12]) || 0), 0);
   rows.push(['Totals:', '', '', '', '', '', '', '', '', '', sumH.toFixed(2), '', (over.badTotal ? sumA + 10 : sumA).toFixed(2), '', '', '']);

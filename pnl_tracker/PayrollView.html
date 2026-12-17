@@ -30,8 +30,8 @@
       <div class="head"><h2>Properties</h2><span class="muted">Select a row for its report. Only the current pay period is kept for each property.</span></div>
       <div class="scroll">
         <table>
-          <thead><tr><th>Property</th><th>Pay period</th><th v-for="k in PR_KIND_ORDER" :key="k" style="text-align:center">{{ { toast: 'Toast payroll', payments: 'Toast payments', pdp: 'PDP', sales: 'Sales summary' }[k] }}</th>
-            <th>To fix</th><th>To check</th><th>Tip share vs Toast</th><th>Employees</th><th>Updated</th></tr></thead>
+          <thead><tr><th>Property</th><th>Pay period</th><th v-for="k in PR_KIND_ORDER" :key="k" style="text-align:center">{{ { toast: 'Toast payroll', payments: 'Toast payments', pdp: 'PDP', sales: 'Sales summary (optional)' }[k] }}</th>
+            <th>To fix</th><th>To check</th><th>Tip share vs Toast</th><th>Minimum wage top-up</th><th>Employees</th><th>Updated</th></tr></thead>
           <tbody>
             <tr v-for="p in prProperties" :key="p.code" class="clickable" @click="prOpen(p.code)">
               <td><b>{{ p.name }}</b></td>
@@ -41,6 +41,7 @@
               <td><span v-if="p.summary" :class="{ bad: p.summary.fix }">{{ p.summary.fix }}</span></td>
               <td>{{ p.summary ? p.summary.check : '' }}</td>
               <td><span v-if="p.summary && p.summary.poolDiff != null" :class="Math.abs(p.summary.poolDiff) > 1 ? 'bad' : 'muted'">{{ prSigned(p.summary.poolDiff) }}</span></td>
+              <td><span v-if="p.summary && p.summary.topUp">{{ prDollar(p.summary.topUp) }}</span></td>
               <td><template v-if="p.summary && p.summary.employees">{{ p.summary.matched }} matched<span v-if="p.summary.unmatched" class="bad"> · {{ p.summary.unmatched }} not</span></template></td>
               <td class="muted">{{ prAge(p.updated) }}</td>
             </tr>
@@ -74,7 +75,7 @@
         <span v-for="k in PR_KIND_ORDER" :key="k"><b>{{ pr.rep.kindLabels[k] }}</b>
           <template v-if="prReview.files[k]">&nbsp;<span class="muted">{{ prReview.files[k].file }} · {{ prAge(prReview.files[k].at) }}</span></template>
           <span v-else class="bad"> not uploaded</span></span>
-        <span class="muted">Company code {{ prReview.coCode || '—' }} · minimum wage ${{ prReview.settings.minWage.toFixed(2) }} · {{ (prReview.settings.withholdPct * 100).toFixed(1) }}% withholding</span>
+        <span class="muted">Company code {{ prReview.coCode || '—' }} · company minimum ${{ prReview.settings.minWage.toFixed(2) }} · {{ (prReview.settings.withholdPct * 100).toFixed(1) }}% withholding</span>
       </div>
 
       <div class="grid">
@@ -82,7 +83,7 @@
         <div class="card stat"><div class="label">Tip share in PDP</div><div class="value">{{ prDollar(prReview.pool.totals.pdp) }}</div>
           <div class="sub" :class="prReview.summary.poolDiff != null && Math.abs(prReview.summary.poolDiff) > prReview.settings.poolTol ? 'bad' : ''">{{ prSigned(prReview.summary.poolDiff) }} against Toast</div></div>
         <div class="card stat"><div class="label">Employees</div><div class="value">{{ prReview.summary.matched }}<span class="muted" style="font-size:14px"> of {{ prReview.summary.employees }}</span></div><div class="sub">in both Toast and PDP</div></div>
-        <div class="card stat"><div class="label">2% add-back</div><div class="value">{{ prDollar(prReview.addBack.total) }}</div><div class="sub">cash, house and other payments</div></div>
+        <div class="card stat"><div class="label">Below the ${{ prReview.settings.minWage.toFixed(2) }} minimum</div><div class="value">{{ prDollar(prReview.topUp.total) }}</div><div class="sub">{{ prTopUpPeople }} employee{{ prTopUpPeople === 1 ? '' : 's' }}, top-up paid by payroll</div></div>
       </div>
 
       <!-- findings -->
@@ -169,27 +170,28 @@
         <div v-if="prReview.ghosts.length" class="muted" style="padding:10px 16px">Pool jobs (terminals that clock in to pool tips; never paid): {{ prReview.ghosts.map(g => g.name + ' ' + prDollar(g.tips + g.grat)).join(' · ') }}</div>
       </div>
 
-      <!-- add-back -->
-      <div class="card flush" v-if="prReview.addBack.rows.length">
-        <div class="head"><h2>2% add-back for payroll · {{ prDollar(prReview.addBack.total) }}</h2>
-          <button class="ghost small no-print" @click="prCopyText(prAddBackText())">Copy as text</button></div>
-        <div class="muted" style="padding:8px 16px 0">2% of the tips and gratuity on cash, house account and other payments, withheld with the rest, goes back to the employees. A pool terminal's (or online ordering's) share is split equally among the Toast employees in the jobs ticked.</div>
+      <!-- company minimum wage -->
+      <div class="card flush" v-if="prReview.topUp.rows.length">
+        <div class="head"><h2>Below the ${{ prReview.settings.minWage.toFixed(2) }} company minimum · {{ prDollar(prReview.topUp.total) }}</h2>
+          <button class="ghost small no-print" @click="prCopyText(prTopUpText())">Copy as text</button></div>
+        <div class="muted" style="padding:8px 16px 0">Hours paid below the company minimum, with the PDP tip share, by FLSA week. Payroll adds the top-up.</div>
         <div class="scroll"><table class="ma-table">
-          <thead><tr><th>Server in Toast</th><th>Tips and gratuity</th><th>2%</th><th>Paid to</th></tr></thead>
-          <tbody><tr v-for="r in prReview.addBack.rows" :key="r.key">
-            <td><b>{{ r.server }}</b></td><td>{{ prDollar(r.base) }}</td><td>{{ prDollar(r.amount) }}</td>
-            <td>
-              <template v-if="!r.pool">{{ r.to[0].name }}</template>
-              <template v-else>
-                <div v-if="r.needsJobs" class="bad">Tick the jobs that share it:</div>
-                <div v-else>{{ r.to.length }} employee{{ r.to.length === 1 ? '' : 's' }}, {{ prDollar(r.to[0].amount) }} each<span v-if="r.guessed" class="muted"> (jobs guessed from the name: tick to confirm)</span>
-                  <div class="muted pre">{{ r.to.map(t => t.name).join('\n') }}</div></div>
-                <div class="no-print" style="display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:4px">
-                  <label v-for="j in prReview.addBack.jobTitles" :key="j" style="font-size:12px"><input type="checkbox" :checked="prPoolHas(r, j)" :disabled="pr.setSaving" @change="prTogglePoolJob(r, j)"> {{ j }}</label>
-                </div>
-              </template>
-            </td>
+          <thead><tr><th>Employee</th><th>Week</th><th>Hours below ${{ prReview.settings.minWage.toFixed(2) }}</th><th>Paid for them</th><th>Tip share</th><th>An hour</th><th>Top-up</th></tr></thead>
+          <tbody><tr v-for="r in prReview.topUp.rows" :key="r.name + r.week">
+            <td><b>{{ r.name }}</b></td><td>{{ r.weekLabel }}</td><td>{{ r.hours.toFixed(2) }}</td><td>{{ prDollar(r.pay) }}</td><td>{{ prDollar(r.tips) }}</td>
+            <td>${{ r.rate.toFixed(2) }}</td><td class="bad">{{ prDollar(r.amount) }}</td>
           </tr></tbody>
+        </table></div>
+      </div>
+
+      <!-- 2% withholding -->
+      <div class="card flush" v-if="prReview.withheld.rows.length">
+        <div class="head"><h2>{{ (prReview.settings.withholdPct * 100).toFixed(1).replace('.0', '') }}% withholding · {{ prDollar(prReview.withheld.total) }}</h2></div>
+        <div class="muted" style="padding:8px 16px 0">Why PDP's tip share is below Toast's tips. Withheld from every payment type to cover card fees and not paid back: payments under Other were likely paid by card at some point.</div>
+        <div class="scroll"><table class="ma-table">
+          <thead><tr><th>Payment type</th><th>Tips and gratuity</th><th>Withheld</th></tr></thead>
+          <tbody><tr v-for="r in prReview.withheld.rows" :key="r.type"><td>{{ r.label }}</td><td>{{ prDollar(r.base) }}</td><td>{{ prDollar(r.amount) }}</td></tr>
+            <tr><td><b>Total</b></td><td><b>{{ prDollar(prReview.withheld.base) }}</b></td><td><b>{{ prDollar(prReview.withheld.total) }}</b></td></tr></tbody>
         </table></div>
       </div>
     </template>
@@ -213,7 +215,7 @@
     </div>
     <label class="drop no-print">
       <input type="file" multiple accept=".csv,.zip,text/csv,application/zip" @change="prChoose">
-      <b>Choose files</b><br><span class="muted">CSV files and the Sales Summary .zip. Each is recognised by its columns.</span>
+      <b>Choose files</b><br><span class="muted">CSV files and the Sales Summary .zip as Toast exports it (optional). Each is recognised by its columns.</span>
     </label>
     <div v-if="pr.up.previewing" class="muted"><span class="spin"></span>Reading the files…</div>
     <template v-if="pr.up.preview">
@@ -249,13 +251,13 @@
       <div class="grid">
         <div class="field"><label for="pr-co">PDP company code</label>
           <input id="pr-co" type="text" v-model="pr.set.coCode" :placeholder="prReview && prReview.coCode ? prReview.coCode + ' (from the PDP file)' : 'from the PDP file'"></div>
-        <div class="field"><label for="pr-mw">Minimum wage ($ an hour)</label><input id="pr-mw" type="number" step="0.01" min="0" v-model="pr.set.minWage"></div>
+        <div class="field"><label for="pr-mw">Company minimum wage ($ an hour)</label><input id="pr-mw" type="number" step="0.01" min="0" v-model="pr.set.minWage"></div>
         <div class="field"><label for="pr-wh">Withholding from tips (%)</label><input id="pr-wh" type="number" step="0.1" min="0" v-model="pr.set.withholdPctShown"></div>
         <div class="field"><label for="pr-ht">Hours treated as rounding</label><input id="pr-ht" type="number" step="0.01" min="0" v-model="pr.set.hoursTol"></div>
         <div class="field"><label for="pr-pt">Tip pool $ per week treated as rounding</label><input id="pr-pt" type="number" step="0.01" min="0" v-model="pr.set.poolTol"></div>
         <div class="field"><label for="pr-pd">Days in the pay period</label><input id="pr-pd" type="number" step="1" min="7" max="31" v-model="pr.set.periodDays"></div>
       </div>
-      <p class="muted">The minimum wage drives the tip credit checks: a tipped wage plus tips must reach it every FLSA week, and overtime at a tipped wage is 1.5 × the minimum wage less the tip credit. The default is Maryland's $15.00. Set each property's own. The company code flags employees paid under another store's code; blank uses the code most PDP rows carry. Who shares a pool terminal's 2% add-back is chosen on the report.</p>
+      <p class="muted">Hours paid below the company minimum wage (default $16.00), with the employee's tip share, must reach it every FLSA week; the report lists who falls short and the top-up payroll pays. Overtime is 1.5 × the employee's own rate, tipped rates included. The company code flags employees paid under another store's code; blank uses the code most PDP rows carry. The withholding is kept on every payment type to cover card fees; the report shows it by type to explain the gap between Toast and PDP.</p>
       <div style="display:flex;gap:8px"><button :disabled="!prSetChanged || pr.setSaving" @click="prSaveSettings()">Save settings</button></div>
     </div>
   </template>
