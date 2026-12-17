@@ -7,10 +7,12 @@ better? Tested on **Bygone (ARG1M), beverage inventory, November 2026**
 stands: the October and November inventory checks, the Bev Audit list and
 the settled November P&L.
 
-**Short answer: yes, as a second upload next to the count export, not as a
-replacement.** The count export stays because it has the inventory and
-cost accounts and the previous count. The AvT adds the two things the check
-has never had: **purchases** and **theoretical usage from sales**. With them,
+**Short answer: yes, and it can replace the count export as the check's
+upload.** It carries everything the check reads today: begin (previous) and
+end (current) quantity and value for every item, which give the price and
+quantity split, and Category 1, which is the inventory account. It loses
+two smaller things (section 2). It also adds the two things the check has
+never had: **purchases** and **theoretical usage from sales**. With them,
 most of a month's high-impact questions answer themselves, and the ones left
 are sharper. It also measures the recipe-link gap in dollars, which gives the
 menu audit a way to rank its work.
@@ -60,10 +62,28 @@ to the cent. The item totals equal the report's grand totals.
   in the AvT. The 159 AvT beverage items that are not in Bev Audit are
   mostly bitters, bar mixes and juices (which Bev Audit leaves out on
   purpose) and wines added since the last Bev Audit upload.
-- **No inventory or cost account columns.** Category 1 maps to the P&L
-  lines (Liquor 5300, Wine 5500, Beer 5400, Soft Beverages 5190, Food 5002),
-  but bar consumables cannot be split out from liquor. This is why the count
-  export stays.
+- **The previous count is there: Begin.** BeginQty and BeginAmt are the
+  begin-date count, and EndQty and EndAmt are the end-date count, so the
+  check's price and quantity split works from the AvT alone. **Take the
+  unit cost from Amt ÷ Qty, not from the `Cost` column.** `Cost` is the
+  item's cost when the report was run, and it differs from the counted
+  cost on 443 items (for example, a draft counted at $159.45 with Cost
+  $160.00).
+- **Category 1 is the inventory account.** On every item picked in the
+  checks on file, the count export's inventory account (Liquor, Wine, Beer,
+  Soft Beverages, Food Inventory) matches the AvT's Category 1. That is all
+  the P&L lines need: Liquor goes to 5300, which already includes bar
+  consumables, Wine to 5500, Beer to 5400, Soft Beverages to 5190 and Food
+  to 5002.
+- **Two things are lost without the count export:**
+  - *Not counted against zero.* The count export tells an item left blank
+    from one counted at zero (22 items not counted at Bygone in October).
+    In the AvT both read as End 0. The *went to zero* rule still catches
+    them, but its question cannot say which it was.
+  - *The cost account below the inventory account.* Bar consumables cannot
+    be shown apart from liquor cost, nor food by sub-account (Category 2 is
+    broken). The P&L lines are unaffected; only the *Inventory by account*
+    table loses those lines.
 
 ## 3. What it adds to the inventory check
 
@@ -163,11 +183,16 @@ gap costs.
 
 **Inventory check (Inventory → Upload)**
 
-1. Accept the AvT as a second file for a property and month, next to the
+1. Accept the AvT as the upload for a property and month, in place of the
    count export. Detect it from its columns (`BeginQty`, `PurchaseQty`,
-   `TheoQty`). Read Category 1 and the item columns only.
-2. On upload, check that AvT Begin equals last month's count and AvT End
-   equals this month's count, by Category 1, and say which category differs.
+   `TheoQty`). Read Category 1 and the item columns only. Run the current
+   rules on Begin as previous and End as current, with unit costs from
+   Amt ÷ Qty. Keep accepting the count export, for a count that needs
+   *not counted* told apart from zero, or the bar consumables line.
+2. On upload, check that AvT Begin equals last month's check, by
+   Category 1, and say which category differs. This replaces today's
+   "follows last month's check" test. If a count export for the same month
+   is also on file, check that AvT End equals it.
 3. Give each picked item an outcome: *explained by sales*, *explained by
    purchases*, *no purchase recorded*, *used with no theoretical*, or *usage
    differs from sales*. Only the last two outcomes with a dollar impact of
@@ -181,7 +206,7 @@ gap costs.
    line of the P&L report.
 6. Keep only the summary per count (usage, theoretical, purchases, coverage
    by category) and the outcome on each flag. The 2,000 item rows are read
-   and dropped, as the count export's are.
+   and dropped, as the count export's are today.
 
 **Menu audit**
 
