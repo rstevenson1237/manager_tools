@@ -880,3 +880,6 @@ require('./labor_tests.js');
 
 console.log('');
 require('./menu_audit_tests.js');
+
+console.log('');
+require('./payroll_tests.js');

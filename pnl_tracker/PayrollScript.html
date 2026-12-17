@@ -1,0 +1,248 @@
+<script>
+  /* Payroll review (included by Index.html before the main script).
+   * The main app mixes this in: it shares boot, toast(), the formatting and
+   * the questions (QuestionsMixin). One pay period per property is kept: the
+   * Toast payroll export, payment details and sales summary, and PDP's grid
+   * export. Dashboard: every property's period at a glance. Report: one
+   * property's findings, the tip pool by week and day, hours by employee, the
+   * company minimum wage and 2% withholding. Upload: choose the files (a .zip is opened here). Settings:
+   * the property's company code, minimum wage and tolerances. */
+  const PR_LEVEL_LABELS = { fix: 'To fix', check: 'To check', info: 'For information' };
+  const PR_LEVEL_BADGE = { fix: 'trend', check: 'preliminary', info: 'spike' };
+  const PR_KIND_ORDER = ['toast', 'payments', 'pdp', 'sales'];
+  const PR_KIND_HELP = {
+    toast: 'Toast → Reports → Labor → Payroll Export, the pay period\'s dates, CSV.',
+    payments: 'Toast → Reports → Sales → Payments → Payment details, the pay period\'s dates, with Order Date, Server, Tip, Gratuity, Status and Type.',
+    pdp: 'Payday Portal → Payroll → export the grid (export_from_grid_export…csv), the current payroll.',
+    sales: 'Optional. Toast → Reports → Sales summary, the pay period\'s dates, download (.zip as it comes).'
+  };
+  const prDollar = v => v == null || isNaN(v) ? '—' : (v < -0.004 ? '−' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const prSigned = v => v == null || isNaN(v) ? '—' : (v > 0.004 ? '+' : v < -0.004 ? '−' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const prHrs = v => v == null || isNaN(v) ? '—' : (Math.round(v * 100) / 100).toFixed(2);
+  const prDecode = buf => { try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { return new TextDecoder('windows-1252').decode(buf); } };
+  const prReadBuffer = file => new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = e => resolve(e.target.result);
+    r.onerror = () => reject(new Error('Could not read ' + file.name));
+    r.readAsArrayBuffer(file);
+  });
+  /** The CSV files inside a .zip (stored or deflated), read in the browser. */
+  async function prUnzip(buf) {
+    const v = new DataView(buf), u8 = new Uint8Array(buf);
+    let eocd = -1;
+    for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 66000); i--) { if (v.getUint32(i, true) === 0x06054b50) { eocd = i; break; } }
+    if (eocd < 0) throw new Error('This .zip could not be read.');
+    const count = v.getUint16(eocd + 10, true);
+    let p = v.getUint32(eocd + 16, true);
+    const out = [];
+    for (let n = 0; n < count; n++) {
+      if (v.getUint32(p, true) !== 0x02014b50) break;
+      const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true);
+      const nameLen = v.getUint16(p + 28, true), extraLen = v.getUint16(p + 30, true), commentLen = v.getUint16(p + 32, true);
+      const local = v.getUint32(p + 42, true);
+      const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nameLen));
+      p += 46 + nameLen + extraLen + commentLen;
+      if (!/\.csv$/i.test(name) || /(^|\/)__MACOSX\//.test(name)) continue;
+      const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+      const data = u8.slice(start, start + size);
+      let bytes;
+      if (method === 0) bytes = data.buffer;
+      else if (method === 8) {
+        if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot open .zip files: unzip it and choose the CSV files inside.');
+        bytes = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+      } else continue;
+      out.push({ name: name.split('/').pop(), text: prDecode(bytes) });
+    }
+    return out;
+  }
+
+  const PayrollMixin = {
+    data() {
+      return {
+        pr: {
+          sub: 'dashboard', property: null, home: null, homeLoading: false, error: '',
+          rep: null, repLoading: false, onlyIssues: true, showInfo: false,
+          up: { files: [], preview: null, previewing: false, saving: false },
+          daily: {}, dailySaving: false, set: null, setSaving: false
+        }
+      };
+    },
+    computed: {
+      prSubViews() { return [{ key: 'dashboard', label: 'Dashboard' }, { key: 'report', label: 'Report' }, { key: 'upload', label: 'Upload' }, { key: 'settings', label: 'Settings' }]; },
+      prProperties() { return this.pr.home ? this.pr.home.properties : []; },
+      prReview() { return this.pr.rep && this.pr.rep.review; },
+      prFindings() {
+        const r = this.prReview; if (!r) return [];
+        return r.findings.filter(f => this.pr.showInfo || f.level !== 'info');
+      },
+      prPeople() {
+        const r = this.prReview; if (!r) return [];
+        return this.pr.onlyIssues ? r.people.filter(p => p.level !== 'ok') : r.people;
+      },
+      prTopUpPeople() { return this.prReview ? new Set(this.prReview.topUp.rows.map(r => r.name)).size : 0; },
+      prTotals() {
+        const h = this.pr.home; if (!h) return null;
+        const t = { props: 0, ready: 0, fix: 0, check: 0, missing: 0 };
+        h.properties.forEach(p => {
+          if (!p.summary) return;
+          t.props++; t.fix += p.summary.fix; t.check += p.summary.check;
+          if (p.summary.missing && p.summary.missing.length) t.missing++;
+          else if (!p.summary.fix) t.ready++;
+        });
+        return t;
+      },
+      /** The question set for the copied text: fixes start ticked, checks unticked; information is left out. */
+      prQuestions() {
+        const r = this.prReview; if (!r) return null;
+        const items = r.findings.filter(f => f.level !== 'info').map(f => ({ id: f.id, major: f.level === 'fix', title: f.title, amount: null, lines: f.lines }));
+        return { mod: 'pay', key: r.property + '|' + r.start, heading: this.prPropName(r.property) + ' · payroll review · ' + r.label,
+          overview: this.prOverview(r), notes: [], minorLabel: 'Also check', empty: 'Toast and PDP agree: nothing to fix.', items };
+      },
+      prDailyChanged() {
+        const r = this.prReview; if (!r) return false;
+        return r.pool.days.some(d => String(this.pr.daily[d.day] == null ? '' : this.pr.daily[d.day]) !== String(d.pdp == null ? '' : d.pdp));
+      },
+      prSetChanged() { return this.pr.set && this.pr.rep && JSON.stringify(this.prCleanSet(this.pr.set)) !== JSON.stringify(this.prCleanSet(this.pr.rep.settings)); },
+      PR_LEVEL_LABELS() { return PR_LEVEL_LABELS; },
+      PR_LEVEL_BADGE() { return PR_LEVEL_BADGE; },
+      PR_KIND_ORDER() { return PR_KIND_ORDER; },
+      PR_KIND_HELP() { return PR_KIND_HELP; }
+    },
+    methods: {
+      prDollar, prSigned, prHrs,
+      prPropName(code) { const p = this.prProperties.filter(x => x.code === code)[0]; return p ? p.name : this.propertyName(code); },
+      prSpan(a, b) { return a ? this.dayLabel(a) + ' – ' + this.dayLabel(b) + ', ' + (b || a).slice(0, 4) : ''; },
+      prAge(at) { if (!at) return ''; const d = Math.floor((Date.now() - new Date(at).getTime()) / 86400000); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago'; },
+      prOverview(r) {
+        const s = r.summary, parts = [];
+        const poolOff = r.findings.some(f => /^tips:week/.test(f.id));
+        if (s.poolDiff != null) parts.push(poolOff ? 'the tip share in PDP is off from Toast (' + prSigned(s.poolDiff) + ' over the period)' : 'the tip share in PDP agrees with Toast (' + prSigned(s.poolDiff) + ')');
+        const hoursOff = r.people.filter(p => p.status.some(x => /Hours|Not in|Overtime/.test(x))).length;
+        if (s.employees && r.files.toast && r.files.pdp) parts.push(hoursOff ? 'hours or overtime differ for ' + hoursOff + ' of ' + s.employees + ' employees' : 'hours agree for all ' + s.employees + ' employees');
+        const n = s.fix + ' to fix and ' + s.check + ' to check';
+        return 'Pay period ' + r.label + ': ' + (parts.length ? parts.join('; ') + '; ' : '') + n + '.';
+      },
+
+      /* ---------- navigation ---------- */
+      async prEnter() {
+        if (!this.pr.home) await this.prLoadHome();
+        if (!this.pr.property && this.prProperties.length) this.pr.property = (this.prProperties.filter(p => p.summary)[0] || this.prProperties[0]).code;
+        this.prGo(this.pr.sub);
+      },
+      async prLoadHome() {
+        this.pr.homeLoading = true; this.pr.error = '';
+        try { this.pr.home = await gas('getPayrollHome'); } catch (err) { this.pr.error = err.message; }
+        this.pr.homeLoading = false;
+      },
+      prGo(sub) {
+        this.pr.sub = sub;
+        if ((sub === 'report' || sub === 'settings') && this.pr.property && (!this.pr.rep || this.pr.rep.property !== this.pr.property)) this.prLoadReport();
+        if (sub === 'dashboard') this.prLoadHome();
+      },
+      prOpen(code) { this.pr.property = code; this.pr.rep = null; this.prGo('report'); },
+      prPropertyChanged() { this.pr.rep = null; this.pr.up.preview = null; this.pr.up.files = []; this.prGo(this.pr.sub); },
+      async prLoadReport() {
+        const code = this.pr.property;
+        this.pr.repLoading = true; this.pr.error = '';
+        try {
+          const rep = await gas('getPayrollReport', code);
+          if (code !== this.pr.property) return;
+          this.pr.rep = rep;
+          this.pr.daily = {};
+          if (rep.review) rep.review.pool.days.forEach(d => { this.pr.daily[d.day] = d.pdp == null ? '' : d.pdp; });
+          this.pr.set = JSON.parse(JSON.stringify(rep.settings));
+          this.pr.set.withholdPctShown = Math.round(rep.settings.withholdPct * 10000) / 100;
+        } catch (err) { this.pr.error = err.message; }
+        this.pr.repLoading = false;
+      },
+      prFindingsIn(area) { return this.prFindings.filter(f => f.area === area); },
+      prAreas() { const seen = {}; return this.prFindings.map(f => f.area).filter(a => !seen[a] && (seen[a] = true)); },
+
+      /* ---------- upload ---------- */
+      async prChoose(e) {
+        const chosen = Array.from(e.target.files || []);
+        e.target.value = '';
+        if (!chosen.length) return;
+        const files = [];
+        try {
+          for (const f of chosen) {
+            const buf = await prReadBuffer(f);
+            if (/\.zip$/i.test(f.name)) (await prUnzip(buf)).forEach(x => files.push({ name: x.name, text: x.text, zip: f.name }));
+            else files.push({ name: f.name, text: prDecode(buf), zip: '' });
+          }
+        } catch (err) { this.toast(err.message, 'error'); return; }
+        this.pr.up.files = files;
+        this.prPreview();
+      },
+      async prPreview() {
+        this.pr.up.previewing = true; this.pr.up.preview = null;
+        try { this.pr.up.preview = await gas('previewPayrollUpload', this.pr.property, this.pr.up.files); }
+        catch (err) { this.toast(err.message, 'error'); }
+        this.pr.up.previewing = false;
+      },
+      async prSave() {
+        this.pr.up.saving = true;
+        this.toast('Saving…', 'loading');
+        try {
+          const r = await gas('commitPayrollUpload', this.pr.property, this.pr.up.files);
+          this.toast('Saved: ' + r.saved.join(', ') + '.', 'success');
+          this.pr.up.files = []; this.pr.up.preview = null; this.pr.rep = null;
+          await this.prLoadHome();
+          this.prGo('report');
+        } catch (err) { this.toast(err.message, 'error'); }
+        this.pr.up.saving = false;
+      },
+      prCancelUpload() { this.pr.up.files = []; this.pr.up.preview = null; },
+      async prRemove() {
+        if (!confirm('Remove ' + this.prPropName(this.pr.property) + '\'s pay period? Its files and the PDP daily totals typed in are removed; the settings are kept.')) return;
+        try { await gas('removePayrollPeriod', this.pr.property); this.toast('Pay period removed.', 'success'); this.pr.rep = null; await this.prLoadHome(); }
+        catch (err) { this.toast(err.message, 'error'); }
+      },
+      prFileOf(p, k) { return p && p.files ? p.files[k] : null; },
+
+      /* ---------- daily PDP totals ---------- */
+      async prSaveDaily() {
+        this.pr.dailySaving = true;
+        try { await gas('savePayrollDaily', this.pr.property, this.pr.daily); this.toast('PDP daily totals saved.', 'success'); await this.prLoadReport(); }
+        catch (err) { this.toast(err.message, 'error'); }
+        this.pr.dailySaving = false;
+      },
+      prDayDiff(d) {
+        const v = this.pr.daily[d.day];
+        if (v === '' || v == null || isNaN(Number(v))) return null;
+        return Math.round((Number(v) - d.expected) * 100) / 100;
+      },
+      prWeekDays(w) { return this.prReview.pool.days.filter(d => d.week === w.week || (w.week === 'all' && d.week)); },
+      prOutsideDays() { return this.prReview.pool.days.filter(d => !d.week); },
+
+      /* ---------- settings ---------- */
+      prCleanSet(s) {
+        return { coCode: String(s.coCode || '').trim().toUpperCase(), minWage: Number(s.minWage), withholdPct: s.withholdPctShown != null ? Number(s.withholdPctShown) / 100 : Number(s.withholdPct),
+          hoursTol: Number(s.hoursTol), poolTol: Number(s.poolTol), periodDays: Number(s.periodDays) };
+      },
+      async prSaveSettings(extra) {
+        this.pr.setSaving = true;
+        try {
+          const s = this.prCleanSet(Object.assign({}, this.pr.set, extra || {}));
+          await gas('savePayrollSettings', this.pr.property, s);
+          this.toast('Settings saved.', 'success');
+          await this.prLoadReport();
+        } catch (err) { this.toast(err.message, 'error'); }
+        this.pr.setSaving = false;
+      },
+
+      /* ---------- copy ---------- */
+      prTopUpText() {
+        const t = this.prReview.topUp, mw = this.prReview.settings.minWage;
+        const lines = ['Below the $' + mw.toFixed(2) + ' company minimum · ' + this.prPropName(this.prReview.property) + ' · ' + this.prReview.label, ''];
+        t.rows.forEach(r => lines.push(r.name + ', ' + r.weekLabel + ': ' + r.hours.toFixed(2) + ' h, $' + r.rate.toFixed(2) + ' an hour with tips. Top-up ' + prDollar(r.amount)));
+        lines.push('', 'Total: ' + prDollar(t.total));
+        return lines.join('\n');
+      },
+      async prCopyText(text) {
+        try { await navigator.clipboard.writeText(text); this.toast('Copied.', 'success'); }
+        catch (e) { this.toast('Could not copy: your browser blocked it.', 'error'); }
+      }
+    }
+  };
+</script>

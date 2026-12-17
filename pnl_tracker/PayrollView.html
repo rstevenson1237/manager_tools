@@ -1,0 +1,264 @@
+<!-- ============================== PAYROLL REVIEW (included by Index.html) ============================== -->
+<template v-if="view === 'payroll'">
+  <div class="row no-print">
+    <div class="subtabs" role="tablist" aria-label="Payroll">
+      <button v-for="s in prSubViews" :key="s.key" role="tab" :aria-selected="pr.sub === s.key" :class="['subtab', { active: pr.sub === s.key }]" @click="prGo(s.key)">{{ s.label }}</button>
+    </div>
+    <div class="controls" v-if="pr.sub !== 'dashboard'">
+      <div class="field"><label for="pr-prop">Property</label>
+        <select id="pr-prop" v-model="pr.property" @change="prPropertyChanged">
+          <option v-for="p in prProperties" :key="p.code" :value="p.code">{{ p.name }}</option>
+        </select></div>
+    </div>
+  </div>
+  <div v-if="pr.homeLoading && !pr.home" class="muted"><span class="spin"></span>Loading…</div>
+  <div v-if="pr.error" class="banner warn">{{ pr.error }}</div>
+
+  <!-- ------------------------------ DASHBOARD ------------------------------ -->
+  <template v-if="pr.sub === 'dashboard' && pr.home">
+    <div>
+      <div class="muted">Toast (POS) against PDP (tip share and payroll connector), each property's current pay period</div>
+      <h1>Payroll review</h1>
+    </div>
+    <div class="grid" v-if="prTotals">
+      <div class="card stat"><div class="label">Properties with a period on file</div><div class="value">{{ prTotals.props }}</div><div class="sub">of {{ prProperties.length }}</div></div>
+      <div class="card stat"><div class="label">Nothing to fix</div><div class="value">{{ prTotals.ready }}</div><div class="sub">every file uploaded</div></div>
+      <div class="card stat"><div class="label">To fix</div><div class="value" :class="{ bad: prTotals.fix }">{{ prTotals.fix }}</div><div class="sub">across properties</div></div>
+      <div class="card stat"><div class="label">To check</div><div class="value">{{ prTotals.check }}</div><div class="sub">{{ prTotals.missing }} propert{{ prTotals.missing === 1 ? 'y is' : 'ies are' }} missing files</div></div>
+    </div>
+    <div class="card flush">
+      <div class="head"><h2>Properties</h2><span class="muted">Select a row for its report. Only the current pay period is kept for each property.</span></div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Property</th><th>Pay period</th><th v-for="k in PR_KIND_ORDER" :key="k" style="text-align:center">{{ { toast: 'Toast payroll', payments: 'Toast payments', pdp: 'PDP', sales: 'Sales summary (optional)' }[k] }}</th>
+            <th>To fix</th><th>To check</th><th>Tip share vs Toast</th><th>Minimum wage top-up</th><th>Employees</th><th>Updated</th></tr></thead>
+          <tbody>
+            <tr v-for="p in prProperties" :key="p.code" class="clickable" @click="prOpen(p.code)">
+              <td><b>{{ p.name }}</b></td>
+              <td>{{ p.start ? prSpan(p.start, p.end) : '—' }}</td>
+              <td v-for="k in PR_KIND_ORDER" :key="k" style="text-align:center" :title="prFileOf(p, k) ? prFileOf(p, k).file : 'Not uploaded'">
+                <span v-if="prFileOf(p, k)" class="good">✓</span><span v-else class="muted">—</span></td>
+              <td><span v-if="p.summary" :class="{ bad: p.summary.fix }">{{ p.summary.fix }}</span></td>
+              <td>{{ p.summary ? p.summary.check : '' }}</td>
+              <td><span v-if="p.summary && p.summary.poolDiff != null" :class="Math.abs(p.summary.poolDiff) > 1 ? 'bad' : 'muted'">{{ prSigned(p.summary.poolDiff) }}</span></td>
+              <td><span v-if="p.summary && p.summary.topUp">{{ prDollar(p.summary.topUp) }}</span></td>
+              <td><template v-if="p.summary && p.summary.employees">{{ p.summary.matched }} matched<span v-if="p.summary.unmatched" class="bad"> · {{ p.summary.unmatched }} not</span></template></td>
+              <td class="muted">{{ prAge(p.updated) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </template>
+
+  <!-- ------------------------------ REPORT ------------------------------ -->
+  <template v-if="pr.sub === 'report' && pr.home">
+    <div v-if="pr.repLoading && !pr.rep" class="muted"><span class="spin"></span>Running the checks…</div>
+    <div v-else-if="pr.rep && !prReview" class="card empty">No pay period on file for {{ prPropName(pr.property) }}.<br><br><button @click="prGo('upload')">Upload the files</button></div>
+    <template v-else-if="prReview">
+      <div class="row">
+        <div>
+          <div class="muted">Payroll review · {{ prReview.label }}</div>
+          <h1>{{ prPropName(prReview.property) }}
+            <span v-if="prReview.counts.fix" class="badge trend">{{ prReview.counts.fix }} to fix</span>
+            <span v-else-if="!prReview.missing.length" class="badge settled">Nothing to fix</span>
+            <span v-if="prReview.counts.check" class="badge preliminary">{{ prReview.counts.check }} to check</span></h1>
+        </div>
+        <div class="controls no-print">
+          <button @click="qsCopy(prQuestions)">Copy the questions</button>
+          <button class="ghost" @click="printPage">Print / PDF</button>
+        </div>
+      </div>
+      <question-overview :set="prQuestions"></question-overview>
+
+      <div class="card" style="display:flex;flex-wrap:wrap;gap:8px 22px;font-size:13px">
+        <span v-for="k in PR_KIND_ORDER" :key="k"><b>{{ pr.rep.kindLabels[k] }}</b>
+          <template v-if="prReview.files[k]">&nbsp;<span class="muted">{{ prReview.files[k].file }} · {{ prAge(prReview.files[k].at) }}</span></template>
+          <span v-else class="bad"> not uploaded</span></span>
+        <span class="muted">Company code {{ prReview.coCode || '—' }} · company minimum ${{ prReview.settings.minWage.toFixed(2) }} · {{ (prReview.settings.withholdPct * 100).toFixed(1) }}% withholding</span>
+      </div>
+
+      <div class="grid">
+        <div class="card stat"><div class="label">Tip share: Toast less {{ (prReview.settings.withholdPct * 100).toFixed(0) }}%</div><div class="value">{{ prDollar(prReview.pool.totals.expected) }}</div><div class="sub">{{ prDollar(prReview.pool.totals.toast) }} tips and gratuity</div></div>
+        <div class="card stat"><div class="label">Tip share in PDP</div><div class="value">{{ prDollar(prReview.pool.totals.pdp) }}</div>
+          <div class="sub" :class="prReview.summary.poolDiff != null && Math.abs(prReview.summary.poolDiff) > prReview.settings.poolTol ? 'bad' : ''">{{ prSigned(prReview.summary.poolDiff) }} against Toast</div></div>
+        <div class="card stat"><div class="label">Employees</div><div class="value">{{ prReview.summary.matched }}<span class="muted" style="font-size:14px"> of {{ prReview.summary.employees }}</span></div><div class="sub">in both Toast and PDP</div></div>
+        <div class="card stat"><div class="label">Below the ${{ prReview.settings.minWage.toFixed(2) }} minimum</div><div class="value">{{ prDollar(prReview.topUp.total) }}</div><div class="sub">{{ prTopUpPeople }} employee{{ prTopUpPeople === 1 ? '' : 's' }}, top-up paid by payroll</div></div>
+      </div>
+
+      <!-- findings -->
+      <div class="card">
+        <div class="row" style="margin-bottom:8px"><h2>What needs attention</h2>
+          <label class="muted no-print"><input type="checkbox" v-model="pr.showInfo"> Show what is for information ({{ prReview.counts.info }})</label></div>
+        <div v-if="!prFindings.length" class="muted">Nothing to fix or check: Toast and PDP agree.</div>
+        <div v-for="area in prAreas()" :key="area">
+          <h3 class="sub-head">{{ pr.rep.areas[area] }}</h3>
+          <div class="review-list">
+            <div v-for="f in prFindingsIn(area)" :key="f.id" class="review-item">
+              <div><qs-dot :set="prQuestions" :id="f.id"></qs-dot>
+                <span :class="['badge', PR_LEVEL_BADGE[f.level]]">{{ PR_LEVEL_LABELS[f.level] }}</span>
+                &nbsp;<b>{{ f.title }}</b><span v-if="f.amount != null && Math.abs(f.amount) >= 0.005" class="muted"> · {{ prDollar(Math.abs(f.amount)) }}</span></div>
+              <ul style="margin:2px 0 0 18px;padding:0;color:#3D434B">
+                <li v-for="(l, i) in f.lines" :key="i">{{ l }}</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- tip pool -->
+      <div class="card flush" v-if="prReview.files.payments">
+        <div class="head"><h2>Tip pool by week</h2><span class="muted">Payments captured or authorized, by business day (5am to 5am), every payment type</span></div>
+        <div class="scroll"><table>
+          <thead><tr><th>FLSA week</th><th>Toast tips and gratuity</th><th>Withholding</th><th>To share</th><th>PDP shares</th><th>Difference</th></tr></thead>
+          <tbody>
+            <tr v-for="w in prReview.pool.weeks" :key="w.week">
+              <td>{{ w.label }}</td><td>{{ prDollar(w.toast) }}</td><td>{{ prDollar(-w.withheld) }}</td><td>{{ prDollar(w.expected) }}</td>
+              <td>{{ prDollar(w.pdp) }}</td><td :class="w.diff != null && Math.abs(w.diff) > prReview.settings.poolTol ? 'bad' : 'muted'"><b>{{ prSigned(w.diff) }}</b></td>
+            </tr>
+            <tr class="total"><td>Pay period</td><td>{{ prDollar(prReview.pool.totals.toast) }}</td><td>{{ prDollar(prReview.pool.totals.expected - prReview.pool.totals.toast) }}</td>
+              <td>{{ prDollar(prReview.pool.totals.expected) }}</td><td>{{ prDollar(prReview.pool.totals.pdp) }}</td><td>{{ prSigned(prReview.summary.poolDiff) }}</td></tr>
+          </tbody>
+        </table></div>
+        <details style="padding:0 16px 12px" :open="prReview.findings.some(f => /^tips:week/.test(f.id))">
+          <summary style="cursor:pointer;padding:10px 0;font-weight:600">Tip pool by day <span class="muted">· type PDP's daily totals (PDP dashboard → Calculated Data → Totals daily) to find the day to re-sync</span></summary>
+          <div class="scroll"><table>
+            <thead><tr><th>Business day</th><th>Credit tips</th><th>Credit grat</th><th>Cash</th><th>Gift card</th><th>Other</th><th>Total</th><th>To share</th><th class="no-print">PDP</th><th>Difference</th></tr></thead>
+            <tbody>
+              <tr v-for="d in prReview.pool.days" :key="d.day" :class="{ 'ma-off': !d.week }">
+                <td>{{ ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][new Date(d.day + 'T12:00:00').getDay()] }} {{ dayLabel(d.day) }} <span v-if="!d.week" class="muted">outside</span></td>
+                <td>{{ prDollar(d.credit.tip) }}</td><td>{{ prDollar(d.credit.grat) }}</td><td>{{ prDollar(d.cash.tip + d.cash.grat) }}</td>
+                <td>{{ prDollar(d.gift.tip + d.gift.grat) }}</td><td>{{ prDollar(d.other.tip + d.other.grat) }}</td><td>{{ prDollar(d.total) }}</td><td><b>{{ prDollar(d.expected) }}</b></td>
+                <td class="no-print"><input type="number" step="0.01" style="width:110px;min-height:30px" v-model="pr.daily[d.day]" :aria-label="'PDP total for ' + d.day"></td>
+                <td :class="prDayDiff(d) != null && Math.abs(prDayDiff(d)) > 0.05 ? 'bad' : 'muted'">{{ prDayDiff(d) == null ? '' : prSigned(prDayDiff(d)) }}</td>
+              </tr>
+            </tbody>
+          </table></div>
+          <div class="no-print" style="margin-top:8px"><button class="small" :disabled="!prDailyChanged || pr.dailySaving" @click="prSaveDaily">Save PDP daily totals</button></div>
+        </details>
+      </div>
+
+      <!-- Sales summary tie -->
+      <div class="card flush" v-if="prReview.salesTie.length">
+        <div class="head"><h2>Against the Sales Summary</h2><span class="muted">The payment details must hold every tip and gratuity Toast reports</span></div>
+        <div class="scroll"><table>
+          <thead><tr><th>Total</th><th>Sales Summary</th><th>Compared with</th><th></th><th>Difference</th></tr></thead>
+          <tbody><tr v-for="t in prReview.salesTie" :key="t.label">
+            <td>{{ t.label }}</td><td>{{ prDollar(t.a) }}</td><td>{{ prDollar(t.b) }}</td><td class="muted">{{ t.bLabel }}</td>
+            <td :class="t.a != null && Math.abs(t.a - t.b) > 0.01 && !t.info ? 'bad' : 'muted'">{{ t.a == null ? '—' : prSigned(t.b - t.a) }}</td></tr></tbody>
+        </table></div>
+      </div>
+
+      <!-- hours -->
+      <div class="card flush" v-if="prReview.people.length">
+        <div class="head"><h2>Hours by employee</h2>
+          <label class="muted no-print"><input type="checkbox" v-model="pr.onlyIssues"> Only employees with something to look at</label></div>
+        <div v-if="!prPeople.length" class="muted" style="padding:12px 16px">Every employee agrees between Toast and PDP.</div>
+        <div class="scroll" v-else><table>
+          <thead><tr><th>Employee</th><th>Toast jobs</th><th>Toast hours</th><th>Toast OT</th><th>PDP hours</th><th>PDP OT</th><th>Difference</th><th>Co code</th><th>PDP tip share</th><th>Status</th></tr></thead>
+          <tbody><tr v-for="p in prPeople" :key="p.key">
+            <td><b>{{ p.name }}</b><div v-if="p.renamed" class="muted">PDP: {{ p.pdpName }}</div></td>
+            <td class="muted" style="white-space:normal;text-align:left">{{ p.jobs.join(', ') }}</td>
+            <td>{{ prHrs(p.toastReg) }}</td><td>{{ p.toastOt ? prHrs(p.toastOt) : '' }}</td>
+            <td>{{ prHrs(p.pdpReg) }}</td><td>{{ p.pdpOt ? prHrs(p.pdpOt) : '' }}</td>
+            <td :class="Math.abs(p.diff) > prReview.settings.hoursTol ? 'bad' : 'muted'">{{ p.diff ? (p.diff > 0 ? '+' : '') + prHrs(p.diff) : '' }}</td>
+            <td>{{ p.codes.join(', ') }}</td><td>{{ p.tips == null ? '' : prDollar(p.tips) }}</td>
+            <td style="text-align:left"><span v-if="p.level === 'ok'" class="muted">Agrees</span>
+              <span v-else :class="['badge', PR_LEVEL_BADGE[p.level]]">{{ p.status.join(' · ') }}</span></td>
+          </tr></tbody>
+        </table></div>
+        <div v-if="prReview.ghosts.length" class="muted" style="padding:10px 16px">Pool jobs (terminals that clock in to pool tips; never paid): {{ prReview.ghosts.map(g => g.name + ' ' + prDollar(g.tips + g.grat)).join(' · ') }}</div>
+      </div>
+
+      <!-- company minimum wage -->
+      <div class="card flush" v-if="prReview.topUp.rows.length">
+        <div class="head"><h2>Below the ${{ prReview.settings.minWage.toFixed(2) }} company minimum · {{ prDollar(prReview.topUp.total) }}</h2>
+          <button class="ghost small no-print" @click="prCopyText(prTopUpText())">Copy as text</button></div>
+        <div class="muted" style="padding:8px 16px 0">Hours paid below the company minimum, with the PDP tip share, by FLSA week. Payroll adds the top-up.</div>
+        <div class="scroll"><table class="ma-table">
+          <thead><tr><th>Employee</th><th>Week</th><th>Hours below ${{ prReview.settings.minWage.toFixed(2) }}</th><th>Paid for them</th><th>Tip share</th><th>An hour</th><th>Top-up</th></tr></thead>
+          <tbody><tr v-for="r in prReview.topUp.rows" :key="r.name + r.week">
+            <td><b>{{ r.name }}</b></td><td>{{ r.weekLabel }}</td><td>{{ r.hours.toFixed(2) }}</td><td>{{ prDollar(r.pay) }}</td><td>{{ prDollar(r.tips) }}</td>
+            <td>${{ r.rate.toFixed(2) }}</td><td class="bad">{{ prDollar(r.amount) }}</td>
+          </tr></tbody>
+        </table></div>
+      </div>
+
+      <!-- 2% withholding -->
+      <div class="card flush" v-if="prReview.withheld.rows.length">
+        <div class="head"><h2>{{ (prReview.settings.withholdPct * 100).toFixed(1).replace('.0', '') }}% withholding · {{ prDollar(prReview.withheld.total) }}</h2></div>
+        <div class="muted" style="padding:8px 16px 0">Why PDP's tip share is below Toast's tips. Withheld from every payment type to cover card fees and not paid back: payments under Other were likely paid by card at some point.</div>
+        <div class="scroll"><table class="ma-table">
+          <thead><tr><th>Payment type</th><th>Tips and gratuity</th><th>Withheld</th></tr></thead>
+          <tbody><tr v-for="r in prReview.withheld.rows" :key="r.type"><td>{{ r.label }}</td><td>{{ prDollar(r.base) }}</td><td>{{ prDollar(r.amount) }}</td></tr>
+            <tr><td><b>Total</b></td><td><b>{{ prDollar(prReview.withheld.base) }}</b></td><td><b>{{ prDollar(prReview.withheld.total) }}</b></td></tr></tbody>
+        </table></div>
+      </div>
+    </template>
+  </template>
+
+  <!-- ------------------------------ UPLOAD ------------------------------ -->
+  <template v-if="pr.sub === 'upload' && pr.home">
+    <div class="row"><div><div class="muted">One pay period per property is kept: a file for a new period replaces the old one</div>
+      <h1>Upload · {{ prPropName(pr.property) }}</h1></div></div>
+    <div class="card flush">
+      <div class="head"><h2>The four exports</h2><span class="muted">Choose them all at once, or one at a time to replace one</span></div>
+      <div class="scroll"><table class="ma-table">
+        <thead><tr><th>File</th><th>Where from</th><th>On file</th></tr></thead>
+        <tbody><tr v-for="k in PR_KIND_ORDER" :key="k">
+          <td><b>{{ pr.home.kindLabels[k] }}</b></td><td class="muted">{{ PR_KIND_HELP[k] }}</td>
+          <td><template v-if="prFileOf(prProperties.filter(p => p.code === pr.property)[0], k)">
+              {{ prFileOf(prProperties.filter(p => p.code === pr.property)[0], k).file }}<div class="muted">{{ prAge(prFileOf(prProperties.filter(p => p.code === pr.property)[0], k).at) }}</div></template>
+            <span v-else class="muted">—</span></td>
+        </tr></tbody>
+      </table></div>
+    </div>
+    <label class="drop no-print">
+      <input type="file" multiple accept=".csv,.zip,text/csv,application/zip" @change="prChoose">
+      <b>Choose files</b><br><span class="muted">CSV files and the Sales Summary .zip as Toast exports it (optional). Each is recognised by its columns.</span>
+    </label>
+    <div v-if="pr.up.previewing" class="muted"><span class="spin"></span>Reading the files…</div>
+    <template v-if="pr.up.preview">
+      <div v-for="(w, i) in pr.up.preview.warnings" :key="i" class="banner warn">{{ w }}</div>
+      <div class="card flush">
+        <div class="head"><h2>Ready to save</h2><span class="muted" v-if="pr.up.preview.start">Pay period starting {{ dayLabel(pr.up.preview.start) }}, {{ pr.up.preview.start.slice(0, 4) }}</span></div>
+        <div class="scroll"><table class="ma-table">
+          <thead><tr><th>File</th><th>Read as</th><th>What it holds</th><th>Dates</th><th>Notes</th></tr></thead>
+          <tbody><tr v-for="(it, i) in pr.up.preview.items" :key="i">
+            <td>{{ it.name }}</td>
+            <td><span v-if="it.error" class="bad">Not used</span><b v-else>{{ it.label }}</b></td>
+            <td>{{ it.error || it.detail }}</td>
+            <td class="muted">{{ it.start ? prSpan(it.start, it.end) : '—' }}</td>
+            <td><div v-if="it.replaces" class="muted">Replaces {{ it.replaces.file }}</div><div v-for="(w, j) in it.warnings" :key="j" class="bad">{{ w }}</div></td>
+          </tr></tbody>
+        </table></div>
+        <div style="padding:12px 16px;display:flex;gap:8px" class="no-print">
+          <button :disabled="!pr.up.preview.ready || pr.up.saving" @click="prSave">Save</button>
+          <button class="ghost" @click="prCancelUpload">Cancel</button>
+        </div>
+      </div>
+    </template>
+    <div class="no-print" v-if="prProperties.some(p => p.code === pr.property && p.start)">
+      <button class="ghost small" @click="prRemove">Remove this property's pay period</button>
+    </div>
+  </template>
+
+  <!-- ------------------------------ SETTINGS ------------------------------ -->
+  <template v-if="pr.sub === 'settings' && pr.home">
+    <div class="row"><h1>Settings · {{ prPropName(pr.property) }}</h1></div>
+    <div v-if="pr.repLoading && !pr.set" class="muted"><span class="spin"></span>Loading…</div>
+    <div class="card" v-else-if="pr.set">
+      <div class="grid">
+        <div class="field"><label for="pr-co">PDP company code</label>
+          <input id="pr-co" type="text" v-model="pr.set.coCode" :placeholder="prReview && prReview.coCode ? prReview.coCode + ' (from the PDP file)' : 'from the PDP file'"></div>
+        <div class="field"><label for="pr-mw">Company minimum wage ($ an hour)</label><input id="pr-mw" type="number" step="0.01" min="0" v-model="pr.set.minWage"></div>
+        <div class="field"><label for="pr-wh">Withholding from tips (%)</label><input id="pr-wh" type="number" step="0.1" min="0" v-model="pr.set.withholdPctShown"></div>
+        <div class="field"><label for="pr-ht">Hours treated as rounding</label><input id="pr-ht" type="number" step="0.01" min="0" v-model="pr.set.hoursTol"></div>
+        <div class="field"><label for="pr-pt">Tip pool $ per week treated as rounding</label><input id="pr-pt" type="number" step="0.01" min="0" v-model="pr.set.poolTol"></div>
+        <div class="field"><label for="pr-pd">Days in the pay period</label><input id="pr-pd" type="number" step="1" min="7" max="31" v-model="pr.set.periodDays"></div>
+      </div>
+      <p class="muted">Hours paid below the company minimum wage (default $16.00), with the employee's tip share, must reach it every FLSA week; the report lists who falls short and the top-up payroll pays. Overtime is 1.5 × the employee's own rate, tipped rates included. The company code flags employees paid under another store's code; blank uses the code most PDP rows carry. The withholding is kept on every payment type to cover card fees; the report shows it by type to explain the gap between Toast and PDP.</p>
+      <div style="display:flex;gap:8px"><button :disabled="!prSetChanged || pr.setSaving" @click="prSaveSettings()">Save settings</button></div>
+    </div>
+  </template>
+</template>

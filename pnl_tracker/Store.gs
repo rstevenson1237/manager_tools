@@ -97,6 +97,12 @@ const SHEETS = {
   bevAudit: { name: 'Bev Audit', headers: ['Property', 'Item', 'UofM', 'Cost', 'Qty', 'Category 1', 'Category 2', 'Category 3',
     'Recipe Linked', 'Toast', 'Toast Button', 'Toast Price', 'Added'] },
   bevGuide: { name: 'Bev Guidelines', headers: ['Property', 'Kind', 'Name', 'Value'] },
+  payPeriods: { name: 'Payroll Periods', headers: ['Property', 'Start', 'End', 'Files', 'Sales', 'Settings', 'PDP Daily', 'Summary', 'Updated At'] },
+  payToast: { name: 'Payroll Toast', headers: ['Property', 'Employee', 'Job', 'Regular Hrs', 'OT Hrs', 'Rate', 'Regular Pay', 'OT Pay',
+    'Tips', 'Gratuity', 'Withheld', 'Employee ID'] },
+  payPayments: { name: 'Payroll Payments', headers: ['Property', 'Business Day', 'Time', 'Server', 'Tip', 'Gratuity', 'Status', 'Type'] },
+  payPdp: { name: 'Payroll PDP', headers: ['Property', 'Co Code', 'Employee', 'File #', 'Department', 'Hours Code', 'Rate', 'Hours',
+    'Amount Code', 'Amount', 'FLSA Week', 'Default Position'] },
   facts: { name: 'Monthly Facts', headers: ['Property', 'Period'].concat(FACT_FIELDS.map(function (f) { return f[1]; })) }
 };
 

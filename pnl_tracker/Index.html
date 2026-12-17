@@ -168,7 +168,7 @@
     </nav>
 
     <main>
-      <div v-if="!periods.length && view !== 'upload' && view !== 'inventory' && view !== 'labor' && view !== 'menu'" class="card empty">
+      <div v-if="!periods.length && view !== 'upload' && view !== 'inventory' && view !== 'labor' && view !== 'menu' && view !== 'payroll'" class="card empty">
         Nothing uploaded yet.
         <br><br><button @click="go('upload')">Upload a P&amp;L</button>
       </div>
@@ -178,6 +178,7 @@
 <?!= include('InventoryView'); ?>
 <?!= include('LaborView'); ?>
 <?!= include('MenuAuditView'); ?>
+<?!= include('PayrollView'); ?>
 <?!= include('UploadView'); ?>
     </main>
 
@@ -190,6 +191,7 @@
 <?!= include('InventoryScript'); ?>
 <?!= include('LaborScript'); ?>
 <?!= include('MenuAuditScript'); ?>
+<?!= include('PayrollScript'); ?>
 <?!= include('PnlScript'); ?>
 <?!= include('BudgetScript'); ?>
 <?!= include('UploadScript'); ?>
@@ -202,6 +204,7 @@
     { key: 'inventory', label: 'Inventory' },
     { key: 'labor', label: 'Labor' },
     { key: 'menu', label: 'Menu audit' },
+    { key: 'payroll', label: 'Payroll' },
     { key: 'upload', label: 'Upload & settings' }
   ];
   const HIGHER_BETTER = { NET_SALES: 1, OPERATING_INCOME: 1, OI_PCT: 1 };
@@ -224,7 +227,7 @@
   const addMonths = (p, n) => { const y = +p.slice(0, 4), m = +p.slice(5, 7) - 1 + n; const yy = y + Math.floor(m / 12), mm = ((m % 12) + 12) % 12 + 1; return yy + '-' + String(mm).padStart(2, '0'); };
 
   Vue.createApp({
-    mixins: [QuestionsMixin, PnlMixin, BudgetMixin, UploadMixin, InventoryMixin, LaborMixin, MenuAuditMixin],
+    mixins: [QuestionsMixin, PnlMixin, BudgetMixin, UploadMixin, InventoryMixin, LaborMixin, MenuAuditMixin, PayrollMixin],
     data() {
       return {
         VIEWS, GROUPINGS, LINE_COL_MIN, LINE_COL_MAX,
@@ -346,6 +349,7 @@
         if (view === 'inventory') this.invEnter();
         if (view === 'labor') this.labEnter();
         if (view === 'menu') this.maEnter();
+        if (view === 'payroll') this.prEnter();
       },
       printPage() { window.print(); }
     }
