@@ -723,12 +723,12 @@ function prHoursFindings_(people, st, coCode, codeOwners, add) {
 
 /**
  * PDP's own rows, week by week: the company minimum wage (hours paid below it,
- * with the tip share, must reach it), overtime with more than one rate, and
- * PDP's default position. Returns the minimum wage top-ups for the report.
+ * with the tip share, must reach it) and PDP's default position. Overtime is
+ * 1.5 × the rate of the job it falls in, even in a week with several rates. Returns the minimum wage top-ups for the report.
  */
 function prPayRuleFindings_(people, st, add) {
   const mw = st.minWage;
-  const short = [], otRows = [], deflt = [], other = {};
+  const short = [], deflt = [], other = {};
   people.list.forEach(function (x) {
     const p = x.pdp;
     if (!p) return;
@@ -738,16 +738,6 @@ function prPayRuleFindings_(people, st, add) {
       if (mw && w.tipped > 0.005) {
         const need = mw * w.tipped, got = w.tippedPay + w.tips;
         if (need - got > 0.005) short.push({ x: x, wk: wk, w: w, gap: prRound_(need - got) });
-      }
-      const rates = Object.keys(w.rates);
-      if (w.ot > 0.005 && rates.length > 1) {
-        // Overtime is 1.5 × the employee's rate. With more than one rate in the week, PDP pays it at the
-        // rate of the job the overtime fell in; the weighted average of the week is the other reading.
-        const avg = w.straight / w.hours;
-        let gap = 0;
-        Object.keys(w.otRates).forEach(function (r) { if (avg > +r) gap += 0.5 * (avg - r) * w.otRates[r]; });
-        otRows.push({ x: x, wk: wk, gap: prRound_(gap),
-          reason: prHrs_(w.ot) + ' h overtime at $' + Object.keys(w.otRates).sort(function (a, b) { return a - b; }).join(', $') + ' in a week worked at ' + rates.length + ' rates ($' + rates.sort(function (a, b) { return a - b; }).join(', $') + '; average $' + prRate_(avg) + ')' });
       }
     });
     const dk = Object.keys(p.defaults);
@@ -766,12 +756,6 @@ function prPayRuleFindings_(people, st, add) {
       lines: topUp.map(function (r) {
         return r.name + ', ' + r.weekLabel + ': ' + prHrs_(r.hours) + ' h below $' + prRate_(mw) + ' paid ' + prMoney_(r.pay) + ' + ' + prMoney_(r.tips) + ' tip share = $' + prRate_(r.rate) + ' an hour. Top-up ' + prMoney_(r.amount) + '.';
       }).concat(['The top-up is added on the payroll side; this lists who gets it and how much.']) });
-  }
-  if (otRows.length) {
-    add({ key: 'otRate', level: 'check', area: 'pay', amount: otRows.reduce(function (s, r) { return s + r.gap; }, 0) || null,
-      title: 'Overtime in a week with more than one rate: ' + otRows.length + ' employee-week' + (otRows.length === 1 ? '' : 's'),
-      lines: otRows.map(function (r) { return r.x.name + ', ' + wkLabel(r.wk) + ': ' + r.reason + '.' + (r.gap > 0.5 ? ' At the average rate it would be ' + prMoney_(r.gap) + ' more.' : ''); })
-        .concat(['Overtime is paid at 1.5 × the rate of the job it falls in. Confirm that is the rate meant for these weeks.']) });
   }
   const tippedDef = deflt.filter(function (r) { return r.tipped; }), restDef = deflt.filter(function (r) { return !r.tipped; });
   const defLine = function (r) {

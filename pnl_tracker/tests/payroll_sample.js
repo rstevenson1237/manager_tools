@@ -10,7 +10,7 @@
  *   Smithe, Johnathan  "Smith Jonathan" in PDP; overtime at a tipped rate, paid right (1.5 × $3.63)
  *   Poe, Ann        a busser whose tips do not reach the $16 company minimum (both weeks)
  *   Borrow, Bea     paid under another company code (XX9), and below the minimum
- *   Roe, Rick       overtime paid at his rate, not 1.5 ×, in Toast; a second rate in week 2
+ *   Roe, Rick       overtime paid at his rate, not 1.5 ×, in Toast; a second rate in week 2 (fine)
  *   BAR, BAR        a ghost terminal pooling bar tips (one gratuity paid as Other)
  *   week 2          PDP shares $20.00 less than Toast
  */

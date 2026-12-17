@@ -707,8 +707,7 @@ Each finding is **To fix** (wrong: put it right before payroll is submitted),
 | Hours | Paid under another company code | Fix |
 | Hours | Names spelled differently (read as one person: a middle name added, or a typo); pay rate differs | Check |
 | Pay rules | **Company minimum wage** ($16): in an FLSA week, hours paid below it plus PDP's tip share must reach it. Lists each employee and the top-up payroll pays (the top-up itself is made on the payroll side) | Info, with its own table |
-| Pay rules | Overtime in Toast not paid at 1.5 × the job's own rate (tipped rates included) | Fix |
-| Pay rules | Overtime in a week worked at more than one rate (shows what the week's average rate would pay) | Check |
+| Pay rules | Overtime in Toast not paid at 1.5 × the job's own rate (tipped rates included; in a week with several rates, the rate of the job the overtime falls in) | Fix |
 | Pay rules | PDP's *default position* applied (the Toast job is not mapped in PDP, so the tip share points may be wrong) | Check for tipped employees, info for others |
 | 2% withholding | The 2% withheld from tips and gratuity, by payment type, to explain why PDP's tip share is below Toast's tips. Kept on every type to cover card fees (Other was likely paid by card at some point); nothing is paid back | Info |
 

@@ -136,9 +136,7 @@ test('pay rules: the company minimum wage and overtime', () => {
   const o = find(r, 'pay:otPay');
   same([o.level, o.amount, o.lines.length], ['fix', 18, 1]);
   assert.ok(/^Roe, Rick, Cook: 2.00 h at \$18.00 should pay \$54.00/.test(o.lines[0]));
-  const m = find(r, 'pay:otRate');
-  same([m.level, m.lines.length], ['check', 2]);
-  assert.ok(/^Roe, Rick, week 2: 2.00 h overtime at \$18.00 in a week worked at 2 rates/.test(m.lines[0]));
+  assert.ok(!find(r, 'pay:otRate'), 'a week with two rates pays overtime at the job\'s rate');
   // A lower minimum clears the top-ups.
   const low = review({ d: { settings: { minWage: 7.25 } } });
   same([!!find(low, 'pay:minWage'), low.topUp.rows.length], [false, 0]);
