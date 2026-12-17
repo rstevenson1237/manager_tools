@@ -583,6 +583,10 @@ check, is in [`MENU_AUDIT_PLAN.md`](MENU_AUDIT_PLAN.md).
 An audit of every module against the live data, with storage, loading and
 trend recommendations, is in [`DATA_AUDIT.md`](DATA_AUDIT.md).
 
+An evaluation of the R365 *Actual vs Theoretical Analysis* export as a
+second source for the inventory check and the menu audit is in
+[`AVT_EVALUATION.md`](AVT_EVALUATION.md).
+
 ### The list
 
 Each property has one list: the beverage items (Item Category 1 Liquor,
