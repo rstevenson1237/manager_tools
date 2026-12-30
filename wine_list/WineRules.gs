@@ -17,8 +17,9 @@
  *               for the unit the wine is counted in: a case price is not a
  *               bottle cost.
  *   toast       Toast menu item export. Every Toast price is replaced, from
- *               the live button named "BTL " + the item name or, without one,
- *               the button named exactly as the item. "GL " buttons are glasses.
+ *               the button the wine is linked to, else the one named "BTL " +
+ *               the item name, else the one named exactly as the item. The
+ *               buttons are kept, to suggest links for the wines without one.
  *   Inventory and purchases add wines they see for the first time, as New.
  ******************************************************************************/
 
@@ -43,6 +44,7 @@ const WINE_COLUMNS = [
   { field: 'vendor',       header: 'Vendor',        type: 'text' },
   { field: 'lastPurchase', header: 'Last Purchase', type: 'text' },   // yyyy-mm-dd
   { field: 'toastPrice',   header: 'Toast Price',   type: 'number' },
+  { field: 'toastName',    header: 'Toast Button',  type: 'text' },     // set when linked by hand; blank: matched by name
   { field: 'cat2',         header: 'Category 2',    type: 'text' },
   { field: 'cat3',         header: 'Category 3',    type: 'text' },
   { field: 'editedBy',     header: 'Edited By',     type: 'text' },
@@ -58,6 +60,13 @@ const SECTION_COLUMNS = [
   { field: 'subtext', header: 'Subtext',    type: 'text' },
   { field: 'newPage', header: 'New Page',   type: 'flag' },
   { field: 'hidden',  header: 'Hidden',     type: 'flag' }
+];
+
+/** The live buttons of the last Toast upload. */
+const TOAST_COLUMNS = [
+  { field: 'name',    header: 'Name',    type: 'text' },
+  { field: 'price',   header: 'Price',   type: 'number' },
+  { field: 'created', header: 'Created', type: 'text' }
 ];
 
 const WL_REPORTS = [
@@ -195,7 +204,7 @@ function parseWineReport_(rows) {
   }
   const out = { inventory: parseInventory_, purchases: parsePurchases_, toast: parseToast_ }[kind](wlRows_(rows, kind));
   out.kind = kind;
-  if (out.rows.some(function (r) { return /\uFFFD/.test(r.item); })) {
+  if (out.rows.some(function (r) { return /\uFFFD/.test(r.item || r.name); })) {
     out.warnings.push('Some names have unreadable characters. Export the file again.');
   }
   return out;
@@ -234,13 +243,12 @@ function parsePurchases_(cells) {
   return { rows: rows, warnings: Object.keys(charges).map(function (i) { return '"' + i + '" is a charge, not a wine, and is left out.'; }) };
 }
 
-/** Every live button: { item, price, created, btl }. Which ones are wines is known only against the list. */
+/** Every live button, glasses aside: { name, price, created }. Which ones are wines is known only against the list. */
 function parseToast_(cells) {
   const rows = [];
   cells.forEach(function (c) {
-    if (!c('name') || wlFlag_(c('archived')) || wlFlag_(c('modifier'))) return;
-    const m = c('name').match(/^BTL\s+(.+)$/i);
-    rows.push({ item: m ? m[1] : c('name'), btl: !!m, price: wlNumber_(c('base price')), created: wlDate_(c('created date')) });
+    if (!c('name') || wlFlag_(c('archived')) || wlFlag_(c('modifier')) || /^GLS?\s/i.test(c('name'))) return;
+    rows.push({ name: c('name'), price: wlNumber_(c('base price')), created: wlDate_(c('created date')) });
   });
   if (!rows.length) throw new Error('This Toast export has no live items.');
   return { rows: rows, warnings: [] };
@@ -262,7 +270,7 @@ function applyWineReport_(onFile, report) {
   wines.forEach(function (w) { by[wlKey_(w.item)] = w; });
   const out = { wines: wines, updated: 0, added: [], unmatched: [], missing: [], otherUnit: [], older: 0, warnings: report.warnings.slice() };
   if (report.kind === 'inventory') wines.forEach(function (w) { w.count = null; });
-  if (report.kind === 'toast') { applyToast_(out, by, report.rows); return out; }
+  if (report.kind === 'toast') { applyToast_(out, report.rows); return out; }
 
   report.rows.forEach(function (r) {
     let w = by[wlKey_(r.item)];
@@ -298,17 +306,23 @@ function applyWineReport_(onFile, report) {
   return out;
 }
 
-/** Toast prices, into `out`. `by` is every wine by its key. */
-function applyToast_(out, by, buttons) {
-  const found = {};
-  buttons.forEach(function (b) {
-    const k = wlKey_(b.item);
-    if (by[k]) (found[k] = found[k] || []).push(b);
-    else if (b.btl) out.unmatched.push(b.item);
-  });
+/** Live buttons by their name as compared. */
+function toastByName_(buttons) {
+  const by = {};
+  buttons.forEach(function (b) { (by[wlKey_(b.name)] = by[wlKey_(b.name)] || []).push(b); });
+  return by;
+}
+/** The buttons that carry a wine's price: the one it is linked to, else BTL + its item name, else the item name exactly. */
+function toastButtonsOf_(w, by) {
+  if (w.toastName) return by[wlKey_(w.toastName)] || [];
+  return by['btl ' + wlKey_(w.item)] || by[wlKey_(w.item)] || [];
+}
+
+/** Toast prices, into `out` (its wines, counts and lists). */
+function applyToast_(out, buttons) {
+  const by = toastByName_(buttons), used = {};
   out.wines.forEach(function (w) {
-    const all = found[wlKey_(w.item)] || [], btl = all.filter(function (b) { return b.btl; });
-    const use = btl.length ? btl : all;
+    const use = toastButtonsOf_(w, by);
     w.toastPrice = null;
     if (!use.length) {
       if (w.status === WL_STATUS_ON) out.missing.push(w.item);
@@ -316,12 +330,84 @@ function applyToast_(out, by, buttons) {
     }
     const pick = use.reduce(function (a, b) { return b.created >= a.created ? b : a; });
     w.toastPrice = pick.price;
+    used[wlKey_(pick.name)] = true;
     out.updated++;
     if (use.some(function (b) { return b.price !== pick.price; })) {
       out.warnings.push('"' + w.item + '" has several live Toast buttons, at ' +
         use.map(function (b) { return '$' + b.price; }).join(' and ') + '. $' + pick.price + ' is used.');
     }
   });
+  Object.keys(by).forEach(function (k) {
+    if (/^btl /.test(k) && !used[k]) out.unmatched.push(by[k][0].name.replace(/^BTL\s+/i, ''));
+  });
+}
+
+/* ================================================================ linking wines to Toast buttons */
+
+/** Words that say little about which wine it is. */
+const WL_COMMON_WORDS = /^(btl|de|la|le|les|du|des|et|and|the|grand|cru|1er|blanc|rouge|red|white)$/;
+/** A suggestion this good, with no other close to it, can be picked in bulk. */
+const WL_CLOSE_MATCH = 0.8;
+
+/** What a name says: { words, year, size in liters }. `uom` settles the size where it has one. */
+function wineNameParts_(name, uom) {
+  let s = String(name).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const unit = String(uom || '').match(/\(([\d.]+)\s*(ML|L)\)/i);
+  let size = unit ? Number(unit[1]) / (/ml/i.test(unit[2]) ? 1000 : 1) : 0.75;
+  const said = s.match(/\b(1\.5|3|6)\s*l\b/) || s.match(/\b(1\.5)\b/);
+  if (said) size = Number(said[1]);
+  else if (/\b375\s*(ml)?\b/.test(s)) size = 0.375;
+  else if (/\bmagnum\b/.test(s)) size = 1.5;
+  s = s.replace(/\b(1\.5|3|6)\s*l\b|\b1\.5\b|\b375\s*(ml)?\b|\bmagnum\b/g, ' ');
+  let year = (s.match(/\b(19|20)\d\d\b/) || [''])[0];
+  const short = s.match(/\s(\d\d)\s*$/); // "La Crau 16"
+  if (!year && short) { year = (Number(short[1]) > 50 ? '19' : '20') + short[1]; s = s.slice(0, short.index); }
+  const words = {}; // without the year, and the five-digit codes some buttons end with
+  s.replace(/\b(19|20)\d\d\b|\b\d{5}\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').split(' ').forEach(function (t) {
+    if (t.length > 1 && !WL_COMMON_WORDS.test(t)) words[t] = true;
+  });
+  return { words: Object.keys(words), year: year, size: size };
+}
+
+/**
+ * The likely buttons of every wine that has none: { item: [{ name, price, close }] },
+ * best first, at most three. Names are compared by the words they share, rare
+ * words counting most. A button of another bottle size or vintage is never
+ * suggested, nor one that already belongs to a wine. `close` marks a clear
+ * best match; when two wines want the same button, only the better one has it.
+ */
+function suggestToastButtons_(wines, buttons) {
+  const by = toastByName_(buttons), taken = {}, open = [];
+  wines.forEach(function (w) {
+    const mine = toastButtonsOf_(w, by);
+    if (mine.length) taken[wlKey_(mine[0].name)] = true; else open.push(w);
+  });
+  const free = Object.keys(by).filter(function (k) { return !taken[k] && !/\d\s*oz\b/.test(k); }).map(function (k) {
+    return Object.assign(wineNameParts_(by[k][0].name), { button: by[k].reduce(function (a, b) { return b.created >= a.created ? b : a; }) });
+  });
+  const withWord = {};
+  free.forEach(function (f, i) { f.words.forEach(function (t) { (withWord[t] = withWord[t] || []).push(i); }); });
+  const weight = function (t) { return 1 / Math.sqrt((withWord[t] || [0]).length); };
+  const total = function (words) { return words.reduce(function (n, t) { return n + weight(t); }, 0); };
+  free.forEach(function (f) { f.total = total(f.words); });
+
+  const out = {}, best = {};
+  open.forEach(function (w) {
+    const p = wineNameParts_(w.item, w.uom), mine = total(p.words), shared = {};
+    p.words.forEach(function (t) { (withWord[t] || []).forEach(function (i) { shared[i] = (shared[i] || 0) + weight(t); }); });
+    const list = Object.keys(shared).map(function (i) { return { f: free[i], score: 2 * shared[i] / (mine + free[i].total) }; })
+      .filter(function (c) { return c.score >= 0.4 && c.f.size === p.size && !(p.year && c.f.year && p.year !== c.f.year); })
+      .sort(function (a, b) { return b.score - a.score || String(b.f.year).localeCompare(a.f.year); }).slice(0, 3);
+    if (!list.length) return;
+    const clear = list[0].score >= WL_CLOSE_MATCH && list[0].f.button.price > 0 && !(list[1] && list[0].score - list[1].score < 0.05);
+    out[w.item] = list.map(function (c, i) { return { name: c.f.button.name, price: c.f.button.price, close: !i && clear }; });
+    const k = list[0].f.button.name;
+    if (!clear) return;
+    if (best[k] && best[k].score >= list[0].score) { out[w.item][0].close = false; return; }
+    if (best[k]) out[best[k].item][0].close = false;
+    best[k] = { item: w.item, score: list[0].score };
+  });
+  return out;
 }
 
 /* ================================================================ the old workbook */

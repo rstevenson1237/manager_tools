@@ -109,6 +109,36 @@ test('a file that is none of the three is refused', () => {
   assert.throws(() => a.preview(sample.inventoryCsv(sample.INV.slice(-1))), /has no wine/);
 });
 
+console.log('Wine List: linking to Toast buttons');
+
+test('a wine named differently in Toast gets suggestions: right size, right vintage, not already taken', () => {
+  const a = app();
+  const names = ['Pauillac Château Exemple 2015', 'Pauillac Château Exemple 2016', 'Pauillac Château Exemple 2015 1.5L', 'Rioja Muestra', 'BTL ' + BEAUJ, 'Beaujolais Test 3oz'];
+  a.commitUpload(a.id, sample.inventoryCsv([['PAUILLAC Exemple 15', 'BTL (750 ML)', 90, 1, 'Wine', '', ''], ['PAUILLAC Exemple 15 1.5 L', 'BTL (1.5 L)', 190, 1, 'Wine', '', ''],
+    ['RIOJA Muestra 2017', 'BTL (750 ML)', 20, 1, 'Wine', '', ''], ['RIOJA Muestra 2018', 'BTL (750 ML)', 20, 1, 'Wine', '', ''], [BEAUJ, 'BTL (750 ML)', 14, 1, 'Wine', '', '']]), 'inv.csv');
+  same(a.getToastSuggestions(a.id), { suggestions: {}, buttons: [] }, 'before any Toast upload');
+  a.commitUpload(a.id, sample.toastCsv(names.map((n, i) => [n, 100 + i, '1/1/2025'])), 'toast.csv');
+  const s = a.getToastSuggestions(a.id).suggestions;
+  same(Object.keys(s).map(k => [k, s[k].map(x => x.name)]), [['PAUILLAC Exemple 15', [names[0]]], ['PAUILLAC Exemple 15 1.5 L', [names[2]]], ['RIOJA Muestra 2017', [names[3]]], ['RIOJA Muestra 2018', [names[3]]]]);
+  same([s['RIOJA Muestra 2017'][0].close, s['RIOJA Muestra 2018'][0].close], [true, false], 'one button is a clear match for one wine only');
+});
+
+test('a link sets the price at once, survives the next upload, and can be taken away', () => {
+  const a = app(), C = 'Chablis Sample Domaine 2021';
+  a.commitUpload(a.id, sample.inventoryCsv(), 'inv.csv');
+  a.commitUpload(a.id, sample.toastCsv([[C, 85, '']]), 't1.csv');
+  assert.strictEqual(a.wine(CHABLIS).toastPrice, null);
+  a.__setUser('somm@example.com');
+  same(a.saveToastLinks(a.id, [{ item: CHABLIS, button: C.toLowerCase() }]), [{ item: CHABLIS, toastName: C, toastPrice: 85 }]);
+  assert.throws(() => a.saveToastLinks(a.id, [{ item: CHABLIS, button: 'Nope' }]), /no live button/);
+  a.__setUser(ADMIN);
+  a.commitUpload(a.id, sample.toastCsv([[C, 90, '']]), 't2.csv');
+  same([a.wine(CHABLIS).toastPrice, a.wine(CHABLIS).price], [90, null]);
+  a.commitUpload(a.id, sample.toastCsv([['BTL ' + CHABLIS, 70, '']]), 't3.csv');
+  same([a.wine(CHABLIS).toastPrice, a.wine(CHABLIS).toastName], [null, C], 'the linked button is gone: no price, and the link stays visible');
+  same(a.saveToastLinks(a.id, [{ item: CHABLIS, button: '' }]), [{ item: CHABLIS, toastName: '', toastPrice: 70 }]);
+});
+
 console.log('Wine List: editing');
 
 test('edits change only the fields given; a bad one does not stop the others', () => {
@@ -202,7 +232,7 @@ test('users edit wines; only admins upload, delete, and change sections and sett
   adminOnly.forEach(f => assert.throws(f, /administrator access required/i));
   ['other@example.com', 'stranger@example.com', ''].forEach(user => {
     a.__setUser(user);
-    [a.data, () => a.saveWines(a.id, []), () => a.addWine(a.id, 'X')].concat(adminOnly.slice(0, 6)).forEach(f => assert.throws(f, /do not have access|Access denied/));
+    [a.data, () => a.saveWines(a.id, []), () => a.getToastSuggestions(a.id), () => a.saveToastLinks(a.id, []), () => a.addWine(a.id, 'X')].concat(adminOnly.slice(0, 6)).forEach(f => assert.throws(f, /do not have access|Access denied/));
   });
 });
 

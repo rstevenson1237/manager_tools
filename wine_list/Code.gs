@@ -5,9 +5,10 @@
  *   A STANDALONE script, the same shape as inventory_audit and payroll_audit:
  *   one workbook per property, a registry of properties in Script Properties,
  *   and every property opened by ID on demand. Each workbook is a pure data
- *   store with three sheets:
+ *   store with these sheets:
  *     Wine List       one row per wine (WINE_COLUMNS in WineRules.gs)
  *     List Sections   the list's outline, in printed order (SECTION_COLUMNS)
+ *     Toast Buttons   the live buttons of the last Toast upload (TOAST_COLUMNS)
  *     _Config         hidden: admins, users and last uploads, as plain rows
  *   A wine points to its section by an ID that never changes, so sections can
  *   be renamed and moved without touching the wines.
@@ -19,10 +20,10 @@
  *   1. Global admin   — Script Properties list. Admin on every property.
  *   2. Property admin — in that property's `_Config`. Uploads reports, edits
  *      sections and settings, deletes wines, for that property only.
- *   3. Property user  — also in `_Config`. Edits and adds wines.
+ *   3. Property user  — also in `_Config`. Edits and adds wines, links them to Toast.
  ******************************************************************************/
 
-const CONFIG = { WINES: 'Wine List', SECTIONS: 'List Sections' };
+const CONFIG = { WINES: 'Wine List', SECTIONS: 'List Sections', TOAST: 'Toast Buttons' };
 
 /** --------------------------------------------------------- GLOBAL STORE
  * The global admin list and the property registry live in this standalone
@@ -188,6 +189,7 @@ function writeSections_(ss, list) {
 }
 function readWines_(ss) { return readTable_(ss, CONFIG.WINES, WINE_COLUMNS, 'item'); }
 function writeWines_(ss, list) { writeTable_(ss, CONFIG.WINES, WINE_COLUMNS, list); }
+function readToast_(ss) { return readTable_(ss, CONFIG.TOAST, TOAST_COLUMNS, 'name'); }
 function newSectionId_() { return 's' + Utilities.getUuid().slice(0, 8); }
 
 /** Run `fn` while no other save is running. */
@@ -375,6 +377,44 @@ function addWine(propertyId, item) {
     wines.push(w);
     writeWines_(ss, wines);
     return w;
+  });
+}
+
+/** Every live Toast button, and the likely ones for each wine without a price. */
+function getToastSuggestions(propertyId) {
+  requireAccess_(propertyId);
+  const ss = getSpreadsheetForProperty_(propertyId);
+  const buttons = readToast_(ss);
+  return {
+    suggestions: suggestToastButtons_(readWines_(ss), buttons),
+    buttons: buttons.map(function(b){ return { name: b.name, price: b.price }; })
+  };
+}
+
+/**
+ * Link wines to Toast buttons. links: [{ item, button }]; a blank button takes
+ * the link away, so the wine is matched by name again. Prices are set at once
+ * from the last Toast upload, and later uploads follow the link.
+ */
+function saveToastLinks(propertyId, links) {
+  requireAccess_(propertyId);
+  if (!Array.isArray(links)) throw new Error('saveToastLinks expects an array.');
+  return withLock_(function(){
+    const ss = getSpreadsheetForProperty_(propertyId);
+    const buttons = readToast_(ss), known = toastByName_(buttons);
+    const wines = readWines_(ss), by = {};
+    wines.forEach(function(w){ by[wlKey_(w.item)] = w; });
+    const changed = links.map(function(l){
+      const w = by[wlKey_(l.item)], name = wlText_(l.button);
+      if (!w) throw new Error('"' + l.item + '" was deleted. Refresh the page.');
+      if (name && !known[wlKey_(name)]) throw new Error('Toast has no live button named "' + name + '".');
+      w.toastName = name ? known[wlKey_(name)][0].name : '';
+      w.editedBy = currentUserEmail_(); w.editedAt = new Date().toISOString();
+      return w;
+    });
+    applyToast_({ wines: changed, updated: 0, unmatched: [], missing: [], warnings: [] }, buttons);
+    writeWines_(ss, wines);
+    return changed.map(function(w){ return { item: w.item, toastName: w.toastName, toastPrice: w.toastPrice }; });
   });
 }
 

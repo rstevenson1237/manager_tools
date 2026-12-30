@@ -15,7 +15,7 @@ build step.
 |---|---|---|
 | Global admin | Settings, or Script Properties | Everything, on every property. Only they can copy an old spreadsheet. |
 | Property admin | Settings, stored in that workbook's `_Config` | Upload reports, change sections and settings, delete wines |
-| Property user | Same | Edit and add wines |
+| Property user | Same | Edit and add wines, link them to Toast buttons |
 
 Every server function checks the role again. The access code is copied from
 `inventory_audit/Code.gs`, and a test fails when the two copies differ.
@@ -71,10 +71,23 @@ and a preview shows what will change before anything is saved.
 - Uploads never change what is typed in the list, including the menu price.
 - A purchase changes the cost only when it is for the unit the wine is counted
   in, so a case price does not become a bottle cost.
-- Toast buttons match by name: `BTL ` + the R365 item name or, without one, the
-  item name exactly. Case and spacing do not matter; any other difference does.
+- A wine's Toast price comes from the button it is linked to, else the button
+  named `BTL ` + the R365 item name, else the one named exactly as the item. Case
+  and spacing do not matter; any other difference does.
   Archived buttons, modifiers and `GL ` (glass) buttons do not count.
 - Charges coded to wine, such as Split Case Fee, are left out.
+
+### Toast links
+
+Many Toast buttons word a wine differently than R365. The **Toast links** tab
+lists the wines without a Toast price and suggests up to three buttons for each,
+of the same bottle size and never of another vintage. Tick the right one, or
+search every button. A link is kept and followed by later uploads. It can be
+removed, and nothing changes in Toast. Renaming the button in Toast to `BTL ` +
+the item name also works, and then no link is needed.
+
+Suggestions are never linked on their own. **Tick the clear matches** ticks the
+strong ones for you to look over first.
 
 ## 5. Copying an old spreadsheet
 
@@ -91,6 +104,7 @@ to order from par and count.
 |---|---|
 | `Wine List` | One row per wine. The columns are `WINE_COLUMNS` in `WineRules.gs`. |
 | `List Sections` | The outline, in order (`SECTION_COLUMNS`) |
+| `Toast Buttons` | The live buttons of the last Toast upload, for the links |
 | `_Config` (hidden) | Admins, users, last uploads |
 
 ## 7. Install

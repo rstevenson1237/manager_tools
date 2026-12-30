@@ -48,7 +48,9 @@ function commitUpload(propertyId, csvContent, fileName) {
   requireAdmin_(propertyId);
   return withLock_(function(){
     const ss = getSpreadsheetForProperty_(propertyId);
-    const plan = reportPlan_(readWines_(ss), parseWineReport_(Utilities.parseCsv(String(csvContent || ''))));
+    const report = parseWineReport_(Utilities.parseCsv(String(csvContent || '')));
+    const plan = reportPlan_(readWines_(ss), report);
+    if (plan.kind === 'toast') writeTable_(ss, CONFIG.TOAST, TOAST_COLUMNS, report.rows);
     writeWines_(ss, plan.wines);
     const changes = {};
     changes[UPLOAD_ROW_PREFIX + plan.label] = stamp_(fileName);

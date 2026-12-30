@@ -117,6 +117,9 @@
     .sx-title{display:flex;align-items:center;}
     .sx-title.l1 input,.sx-title.l1 span{font-weight:700;}
     .sx-btns{display:flex;gap:4px;justify-content:flex-end;}
+    .lk-table td{white-space:normal;vertical-align:top;}
+    .lk-choice{display:flex;gap:8px;align-items:flex-start;padding:3px 0;cursor:pointer;}
+    .lk-choice input{flex:none;margin:0;}
     .savebar{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 16px;display:flex;gap:10px;align-items:center;z-index:3;}
     .report-row{display:flex;flex-wrap:wrap;gap:4px 14px;justify-content:space-between;border-top:1px solid #F0F0EC;padding:8px 0;font-size:13px;}
     details summary{cursor:pointer;color:var(--brand);font-weight:600;font-size:13px;}
@@ -229,7 +232,7 @@
                       <span v-else :title="paths[r.w.section]">{{ titles[r.w.section] || '—' }}</span></td>
                     <td data-f="bin"><input v-if="active === r.w.item" type="text" v-typed="r.w.bin" @change="edit(r.w.item, 'bin', $event.target.value)" aria-label="Bin" style="width:60px"><template v-else>{{ r.w.bin }}</template></td>
                     <td data-f="price" class="num"><input v-if="active === r.w.item" type="text" inputmode="decimal" v-typed="r.w.price" @change="edit(r.w.item, 'price', $event.target.value, $event.target)" aria-label="Menu price" style="width:72px"><b v-else>{{ money(r.w.price) }}</b></td>
-                    <td class="num">{{ money(r.w.toastPrice) }}
+                    <td class="num" :title="r.w.toastName && 'Linked to ' + r.w.toastName">{{ money(r.w.toastPrice) }}
                       <div v-if="r.w.toastPrice != null && r.w.price == null"><button class="link" style="font-size:12px" @click.stop="edit(r.w.item, 'price', r.w.toastPrice)" :aria-label="'Use the Toast price for ' + r.w.item">Use it</button></div></td>
                     <td class="num">{{ cost(r.w.cost) }}<div class="muted" :title="r.w.uom"><template v-if="r.w.cost && r.w.price">{{ Math.round(r.w.cost / r.w.price * 100) }}% · </template>{{ r.w.uom }}</div></td>
                     <td class="num">{{ qty(r.w.count) }}</td>
@@ -288,6 +291,54 @@
             <span class="muted">{{ sectionsDirty ? 'Changes are not saved yet.' : 'All changes saved.' }}</span>
           </div>
         </div>
+      </template>
+
+      <!-- ============================== TOAST LINKS ============================== -->
+      <template v-if="loaded && view === 'links'">
+        <div><h1>{{ activeProperty.name }} · Toast links</h1>
+          <div class="muted" style="margin-top:4px">A wine gets its Toast price from the button named BTL and its R365 item name, or named exactly as the item. Link the others to their button here once, and later uploads follow the link. Nothing changes in Toast. A button renamed in Toast to match its item needs no link.</div></div>
+        <div v-if="links.error" class="banner warn">{{ links.error }}</div>
+        <div v-if="!links.data && !links.error" class="muted"><span class="spin"></span>Looking for the likely buttons…</div>
+        <div v-else-if="links.data && !links.data.buttons.length" class="card empty">No Toast buttons on file. <template v-if="session.isAdmin"><br><br><button @click="go('upload')">Upload the Toast menu item export</button></template><template v-else>An administrator uploads the Toast menu item export.</template></div>
+        <template v-else-if="links.data">
+          <div class="row">
+            <div class="controls">
+              <div class="field"><label for="link-show">Show</label><select id="link-show" v-model="links.show">
+                <option v-for="g in linkGroups" :key="g.key" :value="g.key">{{ g.label }} ({{ g.items.length }})</option></select></div>
+              <div class="field"><label for="link-search">Find a wine</label><input id="link-search" type="text" v-model="links.search" placeholder="Item name…" style="width:200px"></div>
+            </div>
+            <button v-if="links.show === 'suggested' && clearMatches.length" class="ghost" @click="pickClear">Tick the {{ clearMatches.length }} clear matches</button>
+          </div>
+          <datalist id="toast-buttons"><option v-for="b in toastNames" :key="b" :value="b"></option></datalist>
+          <div class="card flush" style="overflow:visible">
+            <div style="overflow-x:auto"><table class="sx-table lk-table">
+              <thead><tr><th style="min-width:260px">Wine in R365</th><th>Cost</th><th style="min-width:380px">Toast button</th><th style="min-width:240px">{{ links.show === 'linked' ? '' : 'Another button' }}</th></tr></thead>
+              <tbody>
+                <tr v-for="w in linkRows" :key="w.item">
+                  <td><b>{{ w.item }}</b><div class="muted">{{ w.uom }}<template v-if="w.count != null"> · {{ qty(w.count) }} in stock</template></div></td>
+                  <td>{{ cost(w.cost) }}</td>
+                  <template v-if="links.show === 'linked'">
+                    <td>{{ w.toastName }} · <b v-if="w.toastPrice != null">{{ money(w.toastPrice) }}</b><span v-else class="bad">no longer live in Toast</span></td>
+                    <td><button class="ghost small" @click="unlink(w.item)" :disabled="links.saving">Remove link</button></td>
+                  </template>
+                  <template v-else>
+                    <td><label v-for="s in links.data.suggestions[w.item] || []" :key="s.name" class="lk-choice">
+                        <input type="checkbox" :checked="links.picks[w.item] === s.name" @change="pickLink(w.item, $event.target.checked ? s.name : '')">
+                        <span>{{ s.name }} · <b>{{ money(s.price) }}</b></span></label>
+                      <span v-if="!links.data.suggestions[w.item]" class="muted">No button looks like it.</span></td>
+                    <td><input type="text" list="toast-buttons" :value="otherPick(w.item)" @change="pickOther(w.item, $event.target)" :aria-label="'Another Toast button for ' + w.item" placeholder="Type to search Toast"></td>
+                  </template>
+                </tr>
+                <tr v-if="!linkRows.length"><td colspan="4" class="muted" style="padding:20px">No wine here.</td></tr>
+              </tbody>
+            </table></div>
+            <div v-if="links.show !== 'linked'" class="savebar">
+              <button @click="saveLinks" :disabled="!pickedLinks.length || links.saving">{{ links.saving ? 'Saving…' : 'Link ' + pickedLinks.length + (pickedLinks.length === 1 ? ' wine' : ' wines') }}</button>
+              <button class="ghost" @click="links.picks = {}" :disabled="!pickedLinks.length || links.saving">Clear</button>
+              <span class="muted">Check the vintage and the size before you link.</span>
+            </div>
+          </div>
+        </template>
       </template>
 
       <!-- ============================== UPLOAD ============================== -->
@@ -357,7 +408,7 @@
         </section>
         <section>
           <h3>Property users</h3>
-          <p class="muted" style="margin:0 0 6px">Can edit and add wines for this property.</p>
+          <p class="muted" style="margin:0 0 6px">Can edit and add wines, and link them to Toast buttons, for this property.</p>
           <ul class="chip-list"><li v-for="e in settingsDraft.propertyUsers" :key="e">{{ e }}<button @click="settingsDraft.propertyUsers = settingsDraft.propertyUsers.filter(x => x !== e)" :aria-label="'Remove ' + e">×</button></li></ul>
           <div class="controls" style="margin-top:6px"><input type="email" v-model="newUser" placeholder="name@company.com" style="flex:1" @keydown.enter.prevent="addEmail('propertyUsers', 'newUser')"><button class="ghost" @click="addEmail('propertyUsers', 'newUser')">Add</button></div>
         </section>
@@ -390,7 +441,7 @@
   const REPORT_HELP = {
     inventory: 'R365 Variance Details, as CSV. Sets every count, the unit and the cost, and adds new wines.',
     purchases: 'R365 Receiving by Purchased Item, as CSV. Sets the vendor and the last purchase, and adds new wines.',
-    toast: 'Toast menu item export, as CSV. Sets every Toast price, from the button named BTL and the R365 item name, or named exactly as the item.'
+    toast: 'Toast menu item export, as CSV. Sets every Toast price, from the button named BTL and the R365 item name, named exactly as the item, or linked on the Toast links tab.'
   };
   const onList = w => w.status === 'On list';
   /** What can be wrong with a wine. `flag` shows on its row; every key is also a choice under Show. */
@@ -400,7 +451,8 @@
     { key: 'out', label: 'On the list, none in stock', test: w => onList(w) && w.count === 0, flag: () => 'None in stock' },
     { key: 'uncounted', label: 'On the list, not in the last inventory', test: (w, up) => up.inventory && onList(w) && w.count == null, flag: () => 'Not in the last inventory' },
     { key: 'toast', label: 'Price differs from Toast', test: w => onList(w) && w.price != null && w.toastPrice != null && w.price !== w.toastPrice, flag: w => 'Toast has $' + w.toastPrice },
-    { key: 'nobutton', label: 'On the list, no Toast button', test: (w, up) => up.toast && onList(w) && w.toastPrice == null, flag: () => 'No Toast button' }
+    { key: 'nobutton', label: 'On the list, no Toast button', test: (w, up) => up.toast && onList(w) && w.toastPrice == null, flag: () => 'No Toast button',
+      hint: 'If Toast names the wine differently, link it on the Toast links tab.' }
   ];
   const toOrder = w => (w.par && w.count != null && w.count < w.par && w.status !== 'Off list' ? Math.ceil(w.par - w.count) : 0);
   const FILTERS = [
@@ -437,6 +489,7 @@
         active: null, picked: {}, newItem: '', adding: false,
         pending: {}, syncStatus: {}, syncErrors: {}, syncing: false,
         outline: [], outlineSaved: '[]', sectionsError: '', savingSections: false, keySeq: 0,
+        links: { data: null, error: '', show: 'suggested', search: '', picks: {}, saving: false },
         ups: [], upSeq: 0, previewRun: 0, savingUploads: false,
         old: { link: '', preview: null, error: '', busy: false },
         settingsDraft: null, settingsError: '', newAdmin: '', newUser: '',
@@ -446,7 +499,7 @@
     },
     computed: {
       views() {
-        const v = [{ key: 'list', label: 'Wine list' }, { key: 'sections', label: 'Sections' }];
+        const v = [{ key: 'list', label: 'Wine list' }, { key: 'sections', label: 'Sections' }, { key: 'links', label: 'Toast links' }];
         return this.session.isAdmin ? v.concat({ key: 'upload', label: 'Upload' }) : v;
       },
       pendingCount() { return Object.keys(this.pending).length; },
@@ -501,8 +554,25 @@
       allPicked() { return this.shownItems.length > 0 && this.pickedItems.length === this.shownItems.length; },
       sectionCounts() { const n = {}; Object.values(this.current).filter(onList).forEach(w => { n[w.section] = (n[w.section] || 0) + 1; }); return n; },
       sectionsDirty() { return this.outlineText() !== this.outlineSaved; },
+      /** Wines for the Toast links tab. A link whose button is gone is listed under Linked. */
+      linkGroups() {
+        const s = this.links.data ? this.links.data.suggestions : {}, open = this.wines.filter(w => w.toastPrice == null && !w.toastName);
+        return [
+          { key: 'suggested', label: 'With a suggestion', items: open.filter(w => s[w.item]) },
+          { key: 'none', label: 'Without a suggestion', items: open.filter(w => !s[w.item]) },
+          { key: 'linked', label: 'Linked', items: this.wines.filter(w => w.toastName) }
+        ];
+      },
+      linkRows() {
+        const q = this.links.search.trim().toLowerCase();
+        return this.linkGroups.filter(g => g.key === this.links.show)[0].items.filter(w => w.item.toLowerCase().indexOf(q) !== -1)
+          .sort((a, b) => a.item.localeCompare(b.item));
+      },
+      clearMatches() { return this.linkRows.filter(w => (this.links.data.suggestions[w.item] || [{}])[0].close); },
+      pickedLinks() { return Object.keys(this.links.picks); },
+      toastNames() { return Array.from(new Set(this.links.data.buttons.map(b => b.name))).sort((a, b) => a.localeCompare(b)); },
       readyUploads() { return this.ups.filter(u => u.preview && !u.error); },
-      unsaved() { return this.pendingCount > 0 || this.sectionsDirty; }
+      unsaved() { return this.pendingCount > 0 || this.sectionsDirty || this.pickedLinks.length > 0; }
     },
     watch: {
       filter() { this.place(); }, arrange() { this.place(); }, search() { this.place(); }
@@ -552,10 +622,11 @@
       selectProperty(p) {
         this.activeProperty = p;
         this.loaded = false; this.view = 'list'; this.filter = 'on'; this.search = ''; this.ups = []; this.previewRun++;
+        this.links = { data: null, error: '', show: 'suggested', search: '', picks: {}, saving: false };
         this.old = { link: '', preview: null, error: '', busy: false };
         this.loadData(true);
       },
-      go(view) { this.view = view; this.active = null; if (view === 'list') this.place(); },
+      go(view) { this.view = view; this.active = null; if (view === 'list') this.place(); if (view === 'links' && !this.links.data) this.loadLinks(); },
       async loadData(force) {
         if (this.unsaved && !force && !confirm('Some changes are not saved yet. Refreshing now loses them. Refresh anyway?')) return;
         const p = this.activeProperty;
@@ -567,6 +638,7 @@
           this.uploads = d.uploads; this.session = d.session; this.settings = d.settings;
           this.pending = {}; this.syncStatus = {}; this.syncErrors = {}; this.picked = {}; this.active = null;
           this.resetOutline();
+          this.links.data = null; this.links.picks = {};
           if (!this.loaded && !d.wines.some(onList)) this.filter = d.wines.some(w => w.status === 'New') ? 'new' : 'all';
           this.loaded = true;
           this.place();
@@ -732,6 +804,40 @@
           this.toast('Sections saved.');
         } catch (err) { this.sectionsError = err.message; }
         this.savingSections = false;
+      },
+
+      /* ---------- Toast links ---------- */
+      async loadLinks() {
+        const p = this.activeProperty;
+        this.links.error = '';
+        try { const d = await gas('getToastSuggestions', p.id); if (p === this.activeProperty) this.links.data = d; }
+        catch (err) { this.links.error = err.message; }
+      },
+      pickLink(item, name) { if (name) this.links.picks[item] = name; else delete this.links.picks[item]; },
+      pickClear() { this.clearMatches.forEach(w => { if (!this.links.picks[w.item]) this.pickLink(w.item, this.links.data.suggestions[w.item][0].name); }); },
+      /** The button typed by hand, when it is not one of the suggestions. */
+      otherPick(item) {
+        const name = this.links.picks[item] || '';
+        return (this.links.data.suggestions[item] || []).some(s => s.name === name) ? '' : name;
+      },
+      pickOther(item, input) {
+        const q = input.value.trim(), name = this.toastNames.filter(n => n.toLowerCase() === q.toLowerCase())[0];
+        if (q && !name) { this.toast('Toast has no live button named "' + q + '". Pick one from the list.', 'error'); input.value = this.otherPick(item); return; }
+        this.pickLink(item, name || '');
+      },
+      saveLinks() { return this.sendLinks(this.pickedLinks.map(item => ({ item: item, button: this.links.picks[item] }))); },
+      unlink(item) { return this.sendLinks([{ item: item, button: '' }]); },
+      async sendLinks(list) {
+        this.links.saving = true; this.links.error = '';
+        try {
+          const res = await gas('saveToastLinks', this.activeProperty.id, list);
+          const by = {}; res.forEach(r => { by[r.item] = r; });
+          this.wines.forEach(w => { if (by[w.item]) Object.assign(w, by[w.item]); });
+          list.forEach(l => { delete this.links.picks[l.item]; });
+          this.toast(list[0].button ? plural(list.length, 'wine') + ' linked to Toast.' : 'Link removed.');
+          await this.loadLinks();
+        } catch (err) { this.links.error = err.message; }
+        this.links.saving = false;
       },
 
       /* ---------- upload ---------- */
