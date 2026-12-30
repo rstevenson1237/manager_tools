@@ -59,21 +59,22 @@ const OLD_SECTIONS = [
   ['002-Champagne', 'REGION', 'Champagne', 'France', '', ''],
   ['003-Red', 1, 'Red', '', 'x', ''],
   ['004-France', 2, 'France', '', '', ''],
-  ['005-Bordeaux', 3, 'Bordeaux', '', '', ''],
+  ['005-Bordeaux', '3-REGION', 'Bordeaux', '', '', ''],
   ['006-Beaujolais', 3, 'Beaujolais', '', '', ''],
   ['007-Spain', 2, 'Spain', '', '', 'x'],
   ['', '', '', '', '', ''],
   ['008-Odd', 'Village', 'Odd', '', '', '']
 ];
 const OLD_LIST = [
-  ['Item', 'Section', 'Name', 'Vintage', 'MenuPrice', 'Bin', 'Cost', 'UofM', 'StorageLocation', 'NewPrice', 'ToastPrice', 'Count', 'Vendor', 'Par', 'LastPurchase', 'Order', 'Notes'],
+  ['Item typed over', 'Section', 'Name', 'Vintage', 'MenuPrice', 'Bin', 'Cost', 'UofM', 'StorageLocation', 'NewPrice', 'ToastPrice', 'Count', 'Vendor', 'Par', 'LastPurchase', 'Order', 'Notes'],
   ['SPARK Maison Exemple Brut', '002-Champagne', 'Maison Exemple, Brut', 'NV', 125, '012', 42, B, 'Cellar A', '', 125, 12, 'Example Wine Co', 6, new Date(2026, 10, 5), '', ''],
   ['RED Exemple Pauillac 2015', '004-Bordeaux', 'Château Exemple, Pauillac', 2015, 2400, 301, 1105.25, B, 'Vault', 2500, 2400, 2, '#N/A', '', '', '', ''], // stale code, right title
   ['RED Test Beaujolais 2022', '006', 'Domaine Test, Morgon', 2022, 48, 310, 14, B, '', '', 48, 18, '', 24, '', '', ''],                                     // number only
   ['RED Muestra Rioja 2017', '099-Portugal', 'Muestra, Rioja', 2017, 60, 320, 19.75, B, '', '', 62, 7.5, '', '', '', '', ''],                                  // no such section
   ['WHITE Sample Chablis 2021', '', '', '', '', '', 24, B, '', '', '', 0, '', '', '', '', 'NEW'],
   ['RED Old Stock 2009', '005-Bordeaux', 'Old Stock', 2009, 90, '', 30, B, '', '', '', 0, '', '', '', '', '86 until spring'],
-  ['RED Test Beaujolais 2022', '006-Beaujolais', 'Twice', 2022, 48, '', '', '', '', '', '', '', '', '', '', '', '']
+  ['RED Test Beaujolais 2022', '006-Beaujolais', 'Domaine Test, Morgon', 2021, 48, '', '', '', '', '', '', '', '', '', '', '', ''], // another vintage
+  ['SPARK Maison Exemple Brut', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', 'NEW']
 ];
 
 module.exports = { inventoryCsv, purchasesCsv, toastCsv, INV, BUY, TOAST, OLD_SECTIONS, OLD_LIST };

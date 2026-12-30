@@ -320,7 +320,10 @@ function getWineListData(propertyId) {
   const known = {};
   sections.forEach(function(s){ known[s.id] = true; });
   const wines = readWines_(ss);
-  wines.forEach(function(w){ if (!known[w.section]) w.section = ''; }); // its section was deleted
+  wines.forEach(function(w){
+    if (!known[w.section]) w.section = ''; // its section was deleted
+    w.costIssue = wineCostIssue_(w);
+  });
   return JSON.parse(JSON.stringify({
     wines: wines,
     sections: sections,
@@ -353,7 +356,7 @@ function saveWines(propertyId, entries) {
         const w = by[wlKey_(e.item)];
         if (!w) throw new Error('This wine was deleted. Refresh the page.');
         Object.assign(w, cleanWineEdit_(e.fields, ids), { editedBy: who, editedAt: at });
-        return { item: e.item, ok: true, by: who, at: at };
+        return { item: e.item, ok: true, by: who, at: at, costIssue: wineCostIssue_(w) };
       } catch (err) {
         return { item: e.item, ok: false, error: String(err.message || err) };
       }
@@ -378,6 +381,41 @@ function addWine(propertyId, item) {
     writeWines_(ss, wines);
     return w;
   });
+}
+
+/** Add a row for another vintage of the same R365 item. Both rows get its cost, count and purchases. */
+function addVintage(propertyId, item) {
+  requireAccess_(propertyId);
+  return withLock_(function(){
+    const ss = getSpreadsheetForProperty_(propertyId);
+    const wines = readWines_(ss), first = wineNamed_(wines, item);
+    const w = anotherVintage_(first, wines);
+    w.editedBy = currentUserEmail_(); w.editedAt = new Date().toISOString();
+    applyToast_({ wines: [w], updated: 0, unmatched: [], missing: [], warnings: [] }, readToast_(ss));
+    wines.splice(wines.indexOf(first) + 1, 0, w);
+    writeWines_(ss, wines);
+    return Object.assign({ costIssue: wineCostIssue_(w) }, w);
+  });
+}
+
+/** Someone checked a cost that was called out, and it is right. `cost` is the one they saw. */
+function confirmCost(propertyId, item, cost) {
+  requireAccess_(propertyId);
+  return withLock_(function(){
+    const ss = getSpreadsheetForProperty_(propertyId);
+    const wines = readWines_(ss), w = wineNamed_(wines, item);
+    if (w.cost !== cost) throw new Error('The cost changed since you opened the page. Refresh it and look again.');
+    const rows = wines.filter(function(x){ return wlItemKey_(x) === wlItemKey_(w); });
+    rows.forEach(function(x){ x.costOk = x.cost; x.costWas = null; });
+    writeWines_(ss, wines);
+    return rows.map(function(x){ return { item: x.item, costOk: x.costOk, costWas: null, costIssue: wineCostIssue_(x) }; });
+  });
+}
+
+function wineNamed_(wines, item) {
+  const w = wines.filter(function(x){ return wlKey_(x.item) === wlKey_(item); })[0];
+  if (!w) throw new Error('This wine was deleted. Refresh the page.');
+  return w;
 }
 
 /** Every live Toast button, and the likely ones for each wine without a price. */
@@ -414,7 +452,7 @@ function saveToastLinks(propertyId, links) {
     });
     applyToast_({ wines: changed, updated: 0, unmatched: [], missing: [], warnings: [] }, buttons);
     writeWines_(ss, wines);
-    return changed.map(function(w){ return { item: w.item, toastName: w.toastName, toastPrice: w.toastPrice }; });
+    return changed.map(function(w){ return { item: w.item, toastName: w.toastName, toastPrice: w.toastPrice, costIssue: wineCostIssue_(w) }; });
   });
 }
 

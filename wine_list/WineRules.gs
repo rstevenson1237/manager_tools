@@ -3,9 +3,11 @@
  * read, and what each one changes. Plain JavaScript (no Apps Script services)
  * so tests/ runs it in Node. Code.gs and Import.gs read and write the sheets.
  *
- * ONE ROW PER WINE
- *   A wine is one inventory item, known by its R365 item name. Its fields come
- *   from two places that never overwrite each other:
+ * ONE ROW PER LINE OF THE WINE LIST
+ *   A wine is known by its item name, normally the R365 one. When R365 keeps
+ *   several vintages under one item, each has its own row: "X", "X (2)" ...,
+ *   and `r365` names the item they share. Reports fill every row of an item.
+ *   Fields come from two places that never overwrite each other:
  *   list fields    typed in the app: name, vintage, section, bin, price ...
  *   report fields  filled by uploads: unit, cost, count, vendor, Toast price ...
  *
@@ -47,6 +49,9 @@ const WINE_COLUMNS = [
   { field: 'toastName',    header: 'Toast Button',  type: 'text' },     // set when linked by hand; blank: matched by name
   { field: 'cat2',         header: 'Category 2',    type: 'text' },
   { field: 'cat3',         header: 'Category 3',    type: 'text' },
+  { field: 'r365',         header: 'R365 Item',     type: 'text' },     // blank: same as Item
+  { field: 'costWas',      header: 'Previous Cost', type: 'number' },   // set while the cost is far from it
+  { field: 'costOk',       header: 'Cost Checked',  type: 'number' },   // the cost someone said is right
   { field: 'editedBy',     header: 'Edited By',     type: 'text' },
   { field: 'editedAt',     header: 'Edited At',     type: 'text' }
 ];
@@ -131,6 +136,65 @@ function newWine_(item) {
   w.item = item;
   w.status = WL_STATUS_NEW;
   return w;
+}
+
+/** The R365 item a row belongs to, as compared. */
+function wlItemKey_(w) { return wlKey_(w.r365 || w.item); }
+
+/** Another row for the same R365 item: "X (2)", with the report fields of the first. */
+function anotherVintage_(w, wines) {
+  const base = w.r365 || w.item, used = {};
+  wines.forEach(function (x) { used[wlKey_(x.item)] = true; });
+  let n = 2;
+  while (used[wlKey_(base + ' (' + n + ')')]) n++;
+  const copy = newWine_(base + ' (' + n + ')');
+  copy.r365 = base;
+  ['name', 'section', 'status', 'uom', 'cost', 'costWas', 'costOk', 'count', 'vendor', 'lastPurchase', 'cat2', 'cat3'].forEach(function (f) { copy[f] = w[f]; });
+  return copy;
+}
+
+/* ================================================================ costs that look wrong */
+
+/**
+ * The invoice import can mix up case and bottle, so a cost far from the last
+ * one is called out. The first two are the inventory audit's (INV_RULES).
+ * Most wines sell for 2 to 7 times their cost, so a cost far outside that is
+ * called out too: it shows a mistake that was there from the start.
+ */
+const WL_COST_RATIO = 2.5;
+const WL_PACK_SIZES = [2, 4, 6, 8, 10, 12, 15, 20, 24, 30, 36, 48], WL_PACK_TOLERANCE = 0.03;
+const WL_MIN_MARKUP = 1.5, WL_MAX_MARKUP = 10;
+
+function costJumped_(from, to) { return from > 0 && to > 0 && (to / from >= WL_COST_RATIO || from / to >= WL_COST_RATIO); }
+/** A new cost from a report. The one before is kept while the new one is far from it. */
+function setCost_(w, cost) {
+  if (cost == null) return;
+  const before = w.costWas != null ? w.costWas : w.cost;
+  w.cost = cost;
+  w.costWas = before > 0 && (cost <= 0 || costJumped_(before, cost)) ? before : null;
+}
+function wlMoney_(v) {
+  const p = Number(v).toFixed(2).split('.');
+  return '$' + p[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (p[1] === '00' ? '' : '.' + p[1]);
+}
+
+/** What looks wrong about a wine's cost, or ''. */
+function wineCostIssue_(w) {
+  if (w.cost == null) return '';
+  if (w.cost <= 0) return w.count > 0 ? 'Counted ' + w.count + ' but the cost is ' + wlMoney_(w.cost) + (w.costWas ? ' (was ' + wlMoney_(w.costWas) + ')' : '') : '';
+  const price = w.price || w.toastPrice, what = w.price ? 'menu price' : 'Toast price';
+  const fits = function (cost) { return price / cost >= WL_MIN_MARKUP && price / cost < WL_MAX_MARKUP; };
+  // A jump from a cost that did not fit the price to one that does is a correction.
+  if (w.costWas > 0 && costJumped_(w.costWas, w.cost) && !(price && fits(w.cost) && !fits(w.costWas))) {
+    const up = w.cost > w.costWas, r = up ? w.cost / w.costWas : w.costWas / w.cost;
+    const pack = WL_PACK_SIZES.filter(function (p) { return Math.abs(r - p) / p <= WL_PACK_TOLERANCE; })[0];
+    return 'Cost went from ' + wlMoney_(w.costWas) + ' to ' + wlMoney_(w.cost) + ' (' + (up ? '×' : '÷') + (r >= 9.95 ? Math.round(r) : r.toFixed(1)) + ').' +
+      (!pack ? ' Which is right?' : up ? ' Looks like a case price on one bottle, or the earlier cost was too low.' : ' Looks like a bottle price split as a case of ' + pack + ', or the earlier cost was a case price.');
+  }
+  if (!price || fits(w.cost) || (w.costOk > 0 && !costJumped_(w.costOk, w.cost))) return '';
+  if (w.cost > price) return 'Cost ' + wlMoney_(w.cost) + ' is above the ' + wlMoney_(price) + ' ' + what + '. Maybe a case price' + (w.price ? '.' : ', or the button is for a glass.');
+  if (price / w.cost < WL_MIN_MARKUP) return 'Cost ' + wlMoney_(w.cost) + ' is ' + Math.round(w.cost / price * 100) + '% of the ' + wlMoney_(price) + ' ' + what;
+  return 'Cost ' + wlMoney_(w.cost) + ' is very low for a ' + wlMoney_(price) + ' ' + what + '. Maybe split as a case.';
 }
 
 /* ================================================================ edits */
@@ -258,49 +322,52 @@ function parseToast_(cells) {
 
 /**
  * A report applied to the wines on file. Nothing passed in is changed.
- * @return {{ wines: [], updated: number, added: [items], unmatched: [items], missing: [items], otherUnit: [items], older: number, warnings: [] }}
+ * @return {{ wines: [], updated: number, added: [items], unmatched: [items], missing: [items], otherUnit: [items], older: number, costs: [], warnings: [] }}
  *   unmatched  BTL buttons with no wine of that name
  *   missing    wines on the list that the file does not have
  *   otherUnit  wines bought in another unit than they are counted in (cost kept)
  *   older      purchases before the one on file (skipped)
+ *   costs      costs this report brings that look wrong: ['item: why']
  */
 function applyWineReport_(onFile, report) {
   const wines = onFile.map(function (w) { return Object.assign({}, w); });
-  const by = {}, inFile = {};
-  wines.forEach(function (w) { by[wlKey_(w.item)] = w; });
-  const out = { wines: wines, updated: 0, added: [], unmatched: [], missing: [], otherUnit: [], older: 0, warnings: report.warnings.slice() };
+  const by = {}, inFile = {}, issues = {};
+  wines.forEach(function (w) { (by[wlItemKey_(w)] = by[wlItemKey_(w)] || []).push(w); issues[w.item] = wineCostIssue_(w); });
+  const out = { wines: wines, updated: 0, added: [], unmatched: [], missing: [], otherUnit: [], older: 0, costs: [], warnings: report.warnings.slice() };
   if (report.kind === 'inventory') wines.forEach(function (w) { w.count = null; });
   if (report.kind === 'toast') { applyToast_(out, report.rows); return out; }
 
   report.rows.forEach(function (r) {
-    let w = by[wlKey_(r.item)];
-    inFile[wlKey_(r.item)] = true;
-    if (!w) {
-      w = by[wlKey_(r.item)] = newWine_(r.item);
-      wines.push(w);
+    const k = wlKey_(r.item);
+    inFile[k] = true;
+    if (!by[k]) {
+      by[k] = [newWine_(r.item)];
+      wines.push(by[k][0]);
       out.added.push(r.item);
-    } else if (report.kind === 'purchases' && w.lastPurchase > r.date) {
+    } else if (report.kind === 'purchases' && by[k][0].lastPurchase > r.date) {
       out.older++;
       return;
     } else {
       out.updated++;
     }
-    if (r.cat2) w.cat2 = r.cat2;
-    if (r.cat3) w.cat3 = r.cat3;
-    if (report.kind === 'inventory') {
-      w.uom = r.uom; w.count = r.count;
-      if (r.cost != null) w.cost = r.cost;
-      return;
-    }
-    w.vendor = r.vendor; w.lastPurchase = r.date;
-    if (!w.uom || wlKey_(w.uom) === wlKey_(r.uom)) {
-      if (r.cost) { w.cost = r.cost; w.uom = r.uom; }
-    } else {
-      out.otherUnit.push(w.item);
-    }
+    const otherUnit = report.kind === 'purchases' && by[k][0].uom && wlKey_(by[k][0].uom) !== wlKey_(r.uom);
+    if (otherUnit) out.otherUnit.push(r.item);
+    by[k].forEach(function (w) {
+      if (r.cat2) w.cat2 = r.cat2;
+      if (r.cat3) w.cat3 = r.cat3;
+      if (report.kind === 'inventory') {
+        w.uom = r.uom; w.count = r.count;
+        setCost_(w, r.cost);
+        return;
+      }
+      w.vendor = r.vendor; w.lastPurchase = r.date;
+      if (r.cost && !otherUnit) { setCost_(w, r.cost); w.uom = r.uom; }
+    });
+    const bad = by[k].filter(function (w) { const i = wineCostIssue_(w); return i && i !== issues[w.item]; })[0];
+    if (bad) out.costs.push(r.item + ': ' + wineCostIssue_(bad));
   });
   if (report.kind === 'inventory') {
-    out.missing = wines.filter(function (w) { return w.status === WL_STATUS_ON && !inFile[wlKey_(w.item)]; })
+    out.missing = wines.filter(function (w) { return w.status === WL_STATUS_ON && !inFile[wlItemKey_(w)]; })
       .map(function (w) { return w.item; });
   }
   return out;
@@ -315,7 +382,7 @@ function toastByName_(buttons) {
 /** The buttons that carry a wine's price: the one it is linked to, else BTL + its item name, else the item name exactly. */
 function toastButtonsOf_(w, by) {
   if (w.toastName) return by[wlKey_(w.toastName)] || [];
-  return by['btl ' + wlKey_(w.item)] || by[wlKey_(w.item)] || [];
+  return by['btl ' + wlItemKey_(w)] || by[wlItemKey_(w)] || [];
 }
 
 /** Toast prices, into `out` (its wines, counts and lists). */
@@ -393,7 +460,9 @@ function suggestToastButtons_(wines, buttons) {
 
   const out = {}, best = {};
   open.forEach(function (w) {
-    const p = wineNameParts_(w.item, w.uom), mine = total(p.words), shared = {};
+    const p = wineNameParts_(w.r365 || w.item, w.uom);
+    if (!p.year && /^\d{4}$/.test(w.vintage)) p.year = w.vintage;
+    const mine = total(p.words), shared = {};
     p.words.forEach(function (t) { (withWord[t] || []).forEach(function (i) { shared[i] = (shared[i] || 0) + weight(t); }); });
     const list = Object.keys(shared).map(function (i) { return { f: free[i], score: 2 * shared[i] / (mine + free[i].total) }; })
       .filter(function (c) { return c.score >= 0.4 && c.f.size === p.size && !(p.year && c.f.year && p.year !== c.f.year); })
@@ -417,14 +486,15 @@ function suggestToastButtons_(wines, buttons) {
  * sections. There, a wine points to its section by a code that contains the
  * row ("003-Champagne") and goes stale when sections move, so the title is
  * tried before the number, as its Sync Section Codes did. A wine with any
- * text in Notes was left off the printed list; "NEW" marked a new one.
+ * text in Notes was left off the printed list; "NEW" marked a new one. An item
+ * listed twice is two vintages, unless one of the rows was never filled in.
  */
 function readOldWorkbook_(listValues, sectionValues, newId) {
   const byCode = {}, byTitle = {}, byNumber = {}, warnings = [], sections = [];
   sectionValues.slice(1).forEach(function (r, i) {
     const code = wlText_(r[0]), title = wlText_(r[2]);
     if (!title) return;
-    const label = wlKey_(r[1]);
+    const label = wlKey_(r[1]).replace(/^\d+\s*-\s*(?=\D)/, ''); // "3-REGION" is Region
     const level = Number(Object.keys(SECTION_LEVELS).filter(function (n) { return n === label || wlKey_(SECTION_LEVELS[n]) === label; })[0]);
     if (!level) { warnings.push('Sections row ' + (i + 2) + ', "' + title + '", has no heading level and was left out.'); return; }
     const s = { id: newId(), level: level, title: title, subtext: wlText_(r[3]), newPage: wlFlag_(r[4]), hidden: wlFlag_(r[5]) };
@@ -435,18 +505,24 @@ function readOldWorkbook_(listValues, sectionValues, newId) {
   });
 
   const head = (listValues[0] || []).map(wlText_);
+  if (head.indexOf('Item') === -1) { // someone typed after it in the heading
+    const i = head.findIndex(function (h) { return /^item\b/i.test(h); });
+    if (i !== -1) { warnings.push('The heading "' + head[i] + '" is read as Item.'); head[i] = 'Item'; }
+  }
   if (head.indexOf('Section') === -1 || (head.indexOf('Item') === -1 && head.indexOf('Name') === -1)) {
     throw new Error('The List sheet needs Item, Name and Section columns.');
   }
-  const wines = [], seen = {}, lost = [], twice = [];
+  const wines = [], seen = {}, lost = [], twice = [], vintages = [];
   let otherPrices = 0;
   listValues.slice(1).forEach(function (r) {
     const v = function (name) { const i = head.indexOf(name); return i === -1 || /^#(N\/A|REF!|VALUE!|NAME\?|DIV\/0!|ERROR!)$/.test(r[i]) ? '' : r[i]; };
     const item = wlText_(v('Item')) || wlText_(v('Name'));
     if (!item) return;
-    if (seen[wlKey_(item)]) { twice.push(item); return; }
-    seen[wlKey_(item)] = true;
-    const w = newWine_(item);
+    const first = seen[wlKey_(item)];
+    if (first && !wlText_(v('Name')) && !wlText_(v('Section'))) { twice.push(item); return; }
+    const w = first ? anotherVintage_(first, wines) : newWine_(item);
+    if (first) vintages.push(item); else seen[wlKey_(item)] = w;
+    w.section = '';
     w.name = wlText_(v('Name')); w.vintage = wlText_(v('Vintage')); w.bin = wlText_(v('Bin'));
     w.price = wlNumber_(v('MenuPrice')) || null; w.par = wlNumber_(v('Par')) || null; w.storage = wlText_(v('StorageLocation'));
     w.uom = wlText_(v('UofM')); w.cost = wlNumber_(v('Cost')) || null; w.count = wlNumber_(v('Count')); w.vendor = wlText_(v('Vendor'));
@@ -467,7 +543,8 @@ function readOldWorkbook_(listValues, sectionValues, newId) {
   });
   if (!wines.length) throw new Error('The List sheet has no wines.');
   if (lost.length) warnings.push('Wines whose section is not in the Sections sheet, copied with no section (' + lost.length + '): ' + lost.slice(0, 5).join('; ') + (lost.length > 5 ? ' …' : ''));
-  if (twice.length) warnings.push('Items that are in the List twice, where the first row is used (' + twice.length + '): ' + twice.slice(0, 5).join('; ') + (twice.length > 5 ? ' …' : ''));
+  if (vintages.length) warnings.push('Extra rows for an R365 item that is already in the List, copied as separate vintages (' + vintages.length + '): ' + vintages.slice(0, 5).join('; ') + (vintages.length > 5 ? ' …' : ''));
+  if (twice.length) warnings.push('Repeated items with no name and no section, left out (' + twice.length + '): ' + twice.slice(0, 5).join('; ') + (twice.length > 5 ? ' …' : ''));
   if (otherPrices) warnings.push('NewPrice is not copied (' + otherPrices + ' filled in). Menu prices come from MenuPrice.');
   return { wines: wines, sections: sections, warnings: warnings };
 }

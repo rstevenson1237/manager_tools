@@ -220,6 +220,7 @@
                       <input v-if="active === r.w.item" type="text" v-typed="r.w.name" @change="edit(r.w.item, 'name', $event.target.value)" aria-label="Name on the list" placeholder="Name on the list">
                       <button v-else :class="['cell', { unset: !r.w.name }]">{{ r.w.name || 'No name yet' }}</button>
                       <div class="muted">{{ r.w.item }}</div>
+                      <button v-if="active === r.w.item" class="link" style="font-size:12px" @click.stop="addVintage(r.w.item)" :disabled="adding">Add another vintage</button>
                       <div class="badges" v-if="r.flags.length"><span v-for="f in r.flags" :key="f" class="badge warn">{{ f }}</span></div>
                       <div class="muted" v-if="syncStatus[r.w.item]" style="margin-top:3px">
                         <span v-if="syncStatus[r.w.item] === 'pending'" class="badge spike">not saved</span>
@@ -234,7 +235,8 @@
                     <td data-f="price" class="num"><input v-if="active === r.w.item" type="text" inputmode="decimal" v-typed="r.w.price" @change="edit(r.w.item, 'price', $event.target.value, $event.target)" aria-label="Menu price" style="width:72px"><b v-else>{{ money(r.w.price) }}</b></td>
                     <td class="num" :title="r.w.toastName && 'Linked to ' + r.w.toastName">{{ money(r.w.toastPrice) }}
                       <div v-if="r.w.toastPrice != null && r.w.price == null"><button class="link" style="font-size:12px" @click.stop="edit(r.w.item, 'price', r.w.toastPrice)" :aria-label="'Use the Toast price for ' + r.w.item">Use it</button></div></td>
-                    <td class="num">{{ cost(r.w.cost) }}<div class="muted" :title="r.w.uom"><template v-if="r.w.cost && r.w.price">{{ Math.round(r.w.cost / r.w.price * 100) }}% · </template>{{ r.w.uom }}</div></td>
+                    <td class="num">{{ cost(r.w.cost) }}<div class="muted" :title="r.w.uom"><template v-if="r.w.cost && r.w.price">{{ Math.round(r.w.cost / r.w.price * 100) }}% · </template>{{ r.w.uom }}</div>
+                      <button v-if="r.w.costIssue && r.w.cost > 0" class="link" style="font-size:12px" @click.stop="confirmCost(r.w)" :aria-label="'The cost of ' + r.w.item + ' is right'">Cost is right</button></td>
                     <td class="num">{{ qty(r.w.count) }}</td>
                     <td data-f="par" class="num"><input v-if="active === r.w.item" type="text" inputmode="decimal" v-typed="r.w.par" @change="edit(r.w.item, 'par', $event.target.value, $event.target)" aria-label="Par" style="width:52px"><template v-else>{{ qty(r.w.par) }}</template>
                       <div class="muted bad" v-if="toOrder(r.w)">order {{ toOrder(r.w) }}</div></td>
@@ -451,6 +453,8 @@
     { key: 'out', label: 'On the list, none in stock', test: w => onList(w) && w.count === 0, flag: () => 'None in stock' },
     { key: 'uncounted', label: 'On the list, not in the last inventory', test: (w, up) => up.inventory && onList(w) && w.count == null, flag: () => 'Not in the last inventory' },
     { key: 'toast', label: 'Price differs from Toast', test: w => onList(w) && w.price != null && w.toastPrice != null && w.price !== w.toastPrice, flag: w => 'Toast has $' + w.toastPrice },
+    { key: 'cost', label: 'Cost to check', test: w => !!w.costIssue && (onList(w) || w.count > 0), flag: w => w.costIssue,
+      hint: 'The invoice import can mix up case and bottle. Correct a wrong cost in R365 and upload again, or press "Cost is right".' },
     { key: 'nobutton', label: 'On the list, no Toast button', test: (w, up) => up.toast && onList(w) && w.toastPrice == null, flag: () => 'No Toast button',
       hint: 'If Toast names the wine differently, link it on the Toast links tab.' }
   ];
@@ -739,6 +743,25 @@
         } catch (err) { this.toast(err.message, 'error'); }
         this.adding = false;
       },
+      async addVintage(item) {
+        if (this.adding) return;
+        this.adding = true;
+        try {
+          const w = await gas('addVintage', this.activeProperty.id, item);
+          this.wines.push(w);
+          this.$nextTick(() => { this.place(); this.focusField(w.item, 'vintage'); });
+        } catch (err) { this.toast(err.message, 'error'); }
+        this.adding = false;
+      },
+      async confirmCost(wine) {
+        try { this.merge(await gas('confirmCost', this.activeProperty.id, wine.item, wine.cost)); }
+        catch (err) { this.toast(err.message, 'error'); }
+      },
+      /** Put what the server returned, one object per wine, into the list. */
+      merge(res) {
+        const by = {}; res.forEach(r => { by[r.item] = r; });
+        this.wines.forEach(w => { if (by[w.item]) Object.assign(w, by[w.item]); });
+      },
       /** Save queued edits. Automatic saves skip wines that already failed; "Save now" tries them again. */
       async syncPending(manual) {
         if (this.syncing) return;
@@ -753,7 +776,7 @@
           res.results.forEach((r, i) => {
             const e = list[i], p = this.pending[e.item] || {};
             if (!r.ok) { failed(e.item, r.error); return; }
-            Object.assign(this.wines.filter(w => w.item === e.item)[0] || {}, e.fields, { editedBy: r.by, editedAt: r.at });
+            Object.assign(this.wines.filter(w => w.item === e.item)[0] || {}, e.fields, { editedBy: r.by, editedAt: r.at, costIssue: r.costIssue });
             Object.keys(e.fields).forEach(f => { if (p[f] === e.fields[f]) delete p[f]; });
             if (Object.keys(p).length) { this.syncStatus[e.item] = 'pending'; return; } // edited again meanwhile
             delete this.pending[e.item];
@@ -830,9 +853,7 @@
       async sendLinks(list) {
         this.links.saving = true; this.links.error = '';
         try {
-          const res = await gas('saveToastLinks', this.activeProperty.id, list);
-          const by = {}; res.forEach(r => { by[r.item] = r; });
-          this.wines.forEach(w => { if (by[w.item]) Object.assign(w, by[w.item]); });
+          this.merge(await gas('saveToastLinks', this.activeProperty.id, list));
           list.forEach(l => { delete this.links.picks[l.item]; });
           this.toast(list[0].button ? plural(list.length, 'wine') + ' linked to Toast.' : 'Link removed.');
           await this.loadLinks();
@@ -868,6 +889,7 @@
       },
       uploadDetails(p) {
         return [
+          { label: plural(p.costs.length, 'cost') + ' to check: maybe a case and bottle mix-up', names: p.costs },
           { label: plural(p.added.length, 'new wine') + ' to set up', names: p.added, info: true },
           { label: plural(p.missing.length, 'wine') + (p.kind === 'toast' ? ' on the list without a Toast button' : ' on the list but not in this file'), names: p.missing },
           { label: plural(p.unmatched.length, 'BTL button') + ' in Toast matching no wine here', names: p.unmatched },

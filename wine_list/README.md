@@ -22,7 +22,9 @@ Every server function checks the role again. The access code is copied from
 
 ## 2. The wine list
 
-One row is one wine, known by its **R365 item name**. Click a row to edit it.
+One row is one wine, known by its **R365 item name**. When R365 keeps several
+vintages under one item, open the wine and choose **Add another vintage**. Each
+row has its own vintage, bin and price, and they share the item's cost and count. Click a row to edit it.
 Enter goes to the same field of the next wine, Tab to the next field, Esc
 closes the row. Edits are saved every 20 seconds or with **Save now**. One that
 fails stays marked, with the reason.
@@ -39,7 +41,8 @@ In the old spreadsheet, any text in Notes took a wine off the list. Here Notes
 is only a note.
 
 **Show** narrows the list to what needs work: new wines; missing name, section
-or price; none in stock; not in the last inventory; price differs from Toast;
+or price; none in stock; not in the last inventory; price differs from Toast; cost
+to check;
 no Toast button; in stock but off the list; below par (with how many to order).
 
 Select several wines to set their status or section, or to copy their Toast
@@ -69,6 +72,8 @@ and a preview shows what will change before anything is saved.
 - Only wine is read (category Wine). Inventory and purchases add wines that are
   not in the list yet, as New.
 - Uploads never change what is typed in the list, including the menu price.
+- Export the purchases with the unit of measure recorded in inventory, not the
+  purchased one.
 - A purchase changes the cost only when it is for the unit the wine is counted
   in, so a case price does not become a bottle cost.
 - A wine's Toast price comes from the button it is linked to, else the button
@@ -76,6 +81,19 @@ and a preview shows what will change before anything is saved.
   and spacing do not matter; any other difference does.
   Archived buttons, modifiers and `GL ` (glass) buttons do not count.
 - Charges coded to wine, such as Split Case Fee, are left out.
+
+### Costs to check
+
+The invoice import can mix up case and bottle. As in the inventory audit, a cost
+that moves ×2.5 or more, up or down, is called out, and near a pack size it is
+named as a likely case and bottle mix-up. A cost is also called out when the
+menu price (or the Toast price without one) is under 1.5 times or at least 10
+times the cost, which catches one that was wrong from the start, and when wine
+is in stock at no cost.
+
+The upload preview lists them, and the wine list keeps the flag until the cost
+is corrected in R365 and uploaded again, or someone presses **Cost is right**.
+The limits are the `WL_` constants in `WineRules.gs`.
 
 ### Toast links
 
@@ -94,7 +112,7 @@ strong ones for you to look over first.
 A global admin can paste the link of a `print_wine_list` spreadsheet on the
 Upload tab. The app reads its List and Sections sheets, shows what it found,
 and then replaces the property's wines and sections. The old spreadsheet is not
-changed. It must be open to the account the app runs as. `NewPrice` and `Order`
+changed. An item listed more than once is copied as separate vintages. It must be open to the account the app runs as. `NewPrice` and `Order`
 are not copied: the app compares the menu price with Toast, and works out what
 to order from par and count.
 

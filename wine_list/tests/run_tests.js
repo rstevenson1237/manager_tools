@@ -109,6 +109,71 @@ test('a file that is none of the three is refused', () => {
   assert.throws(() => a.preview(sample.inventoryCsv(sample.INV.slice(-1))), /has no wine/);
 });
 
+console.log('Wine List: costs that look wrong');
+
+const inv = (cost, count) => sample.inventoryCsv([[BEAUJ, 'BTL (750 ML)', cost, count == null ? 3 : count, 'Wine', '', '']]);
+
+test('a cost that jumps like a case price is called out until it is corrected or confirmed', () => {
+  const a = app(), issue = () => a.wine(BEAUJ).costIssue;
+  a.commitUpload(a.id, inv(20), '1.csv');
+  same([issue(), a.preview(inv(45)).costs], ['', []]);
+  assert.match(a.preview(inv(240)).costs[0], /Beaujolais 2022: Cost went from \$20 to \$240 \(×12\)\. Looks like a case price/);
+  const buy = sample.purchasesCsv([[BEAUJ, 'Wine', 'V', '12/2/2026', 'BTL (750 ML)', 240]]);
+  assert.strictEqual(a.preview(buy).costs.length, 1, 'purchases too');
+  a.commitUpload(a.id, inv(240), '2.csv');
+  a.commitUpload(a.id, inv(236), '3.csv');
+  assert.match(issue(), /from \$20 to \$236/, 'still compared with the last good cost');
+  a.commitUpload(a.id, inv(21), '4.csv');
+  assert.strictEqual(issue(), '');
+  a.commitUpload(a.id, inv(3.5), '5.csv');
+  assert.match(issue(), /÷6\.0\)\. Looks like a bottle price split as a case of 6/);
+  a.__setUser('somm@example.com');
+  assert.throws(() => a.confirmCost(a.id, BEAUJ, 21), /changed since/);
+  same(a.confirmCost(a.id, BEAUJ, 3.5).map(r => r.costIssue), ['']);
+  a.__setUser(ADMIN);
+  a.commitUpload(a.id, inv(3.6), '6.csv');
+  assert.strictEqual(issue(), '');
+  a.commitUpload(a.id, inv(0), '7.csv');
+  assert.match(issue(), /Counted 3 but the cost is \$0 \(was \$3\.60\)/);
+});
+
+test('a cost that does not fit the price is called out, and its correction is not', () => {
+  const a = app();
+  a.commitUpload(a.id, inv(248.04), '1.csv');
+  assert.strictEqual(a.wine(BEAUJ).costIssue, '', 'no price yet');
+  const price = p => a.saveWines(a.id, [{ item: BEAUJ, fields: { price: p } }]).results[0].costIssue;
+  assert.match(price(135), /\$248\.04 is above the \$135 menu price/);
+  assert.match(price(300), /83% of/);
+  assert.match(price(2500), /very low/);
+  price(135);
+  a.commitUpload(a.id, inv(20.67), '2.csv');
+  assert.strictEqual(a.wine(BEAUJ).costIssue, '');
+  a.commitUpload(a.id, inv(100), '3.csv');
+  a.confirmCost(a.id, BEAUJ, 100);
+  a.commitUpload(a.id, inv(104), '4.csv');
+  assert.strictEqual(a.wine(BEAUJ).costIssue, '', 'confirmed, and hardly moved since');
+});
+
+console.log('Wine List: several vintages of one item');
+
+test('another vintage has its own list fields and shares what reports say', () => {
+  const a = app();
+  a.commitUpload(a.id, sample.inventoryCsv(), 'inv.csv');
+  a.saveWines(a.id, [{ item: BEAUJ, fields: { price: 50, name: 'Morgon', vintage: '2021', status: 'On list' } }]);
+  a.__setUser('somm@example.com');
+  const w = a.addVintage(a.id, BEAUJ);
+  same([w.item, w.r365, w.name, w.price, w.status, w.count], [BEAUJ + ' (2)', BEAUJ, 'Morgon', null, 'On list', a.wine(BEAUJ).count]);
+  assert.strictEqual(a.addVintage(a.id, w.item).item, BEAUJ + ' (3)');
+  a.__setUser(ADMIN);
+  const pv = a.preview(inv(15, 7));
+  same([pv.updated, pv.added, pv.missing], [1, [], []]);
+  a.commitUpload(a.id, inv(15, 7), 'b.csv');
+  a.commitUpload(a.id, sample.toastCsv([['BTL ' + BEAUJ, 60, '']]), 't.csv');
+  same([a.wine(w.item).cost, a.wine(w.item).count, a.wine(w.item).toastPrice, a.wine(BEAUJ).price], [15, 7, 60, 50]);
+  a.deleteWines(a.id, [BEAUJ]);
+  assert.strictEqual(a.preview(inv(15, 7)).added.length, 0);
+});
+
 console.log('Wine List: linking to Toast buttons');
 
 test('a wine named differently in Toast gets suggestions: right size, right vintage, not already taken', () => {
@@ -129,14 +194,14 @@ test('a link sets the price at once, survives the next upload, and can be taken 
   a.commitUpload(a.id, sample.toastCsv([[C, 85, '']]), 't1.csv');
   assert.strictEqual(a.wine(CHABLIS).toastPrice, null);
   a.__setUser('somm@example.com');
-  same(a.saveToastLinks(a.id, [{ item: CHABLIS, button: C.toLowerCase() }]), [{ item: CHABLIS, toastName: C, toastPrice: 85 }]);
+  same(a.saveToastLinks(a.id, [{ item: CHABLIS, button: C.toLowerCase() }]), [{ item: CHABLIS, toastName: C, toastPrice: 85, costIssue: '' }]);
   assert.throws(() => a.saveToastLinks(a.id, [{ item: CHABLIS, button: 'Nope' }]), /no live button/);
   a.__setUser(ADMIN);
   a.commitUpload(a.id, sample.toastCsv([[C, 90, '']]), 't2.csv');
   same([a.wine(CHABLIS).toastPrice, a.wine(CHABLIS).price], [90, null]);
   a.commitUpload(a.id, sample.toastCsv([['BTL ' + CHABLIS, 70, '']]), 't3.csv');
   same([a.wine(CHABLIS).toastPrice, a.wine(CHABLIS).toastName], [null, C], 'the linked button is gone: no price, and the link stays visible');
-  same(a.saveToastLinks(a.id, [{ item: CHABLIS, button: '' }]), [{ item: CHABLIS, toastName: '', toastPrice: 70 }]);
+  same(a.saveToastLinks(a.id, [{ item: CHABLIS, button: '' }]), [{ item: CHABLIS, toastName: '', toastPrice: 70, costIssue: '' }]);
 });
 
 console.log('Wine List: editing');
@@ -201,8 +266,8 @@ function withOld(a) {
 test('wines, sections and statuses come over, by title when a code is stale', () => {
   const a = app(), link = withOld(a);
   const pv = a.previewOldWorkbook(a.id, link);
-  same([pv.wines, pv.sections, pv.onList, pv.offList, pv.isNew, pv.replacesWines], [6, 7, 4, 1, 1, 0]);
-  same(pv.warnings.map(w => /Odd|Portugal|twice|NewPrice/.exec(w)[0]), ['Odd', 'Portugal', 'twice', 'NewPrice']);
+  same([pv.wines, pv.sections, pv.onList, pv.offList, pv.isNew, pv.replacesWines], [7, 7, 5, 1, 1, 0]);
+  same(pv.warnings.map(w => /Odd|heading|Portugal|separate vintages|left out|NewPrice/.exec(w)[0]), ['Odd', 'heading', 'Portugal', 'separate vintages', 'left out', 'NewPrice']);
   a.commitOldWorkbook(a.id, link);
   const d = a.data(), title = item => (d.sections.filter(s => s.id === a.wine(item).section)[0] || {}).title;
   same(['SPARK Maison Exemple Brut', 'RED Exemple Pauillac 2015', BEAUJ, 'RED Muestra Rioja 2017'].map(title), ['Champagne', 'Bordeaux', 'Beaujolais', null]);
@@ -232,7 +297,7 @@ test('users edit wines; only admins upload, delete, and change sections and sett
   adminOnly.forEach(f => assert.throws(f, /administrator access required/i));
   ['other@example.com', 'stranger@example.com', ''].forEach(user => {
     a.__setUser(user);
-    [a.data, () => a.saveWines(a.id, []), () => a.getToastSuggestions(a.id), () => a.saveToastLinks(a.id, []), () => a.addWine(a.id, 'X')].concat(adminOnly.slice(0, 6)).forEach(f => assert.throws(f, /do not have access|Access denied/));
+    [a.data, () => a.saveWines(a.id, []), () => a.getToastSuggestions(a.id), () => a.saveToastLinks(a.id, []), () => a.addWine(a.id, 'X'), () => a.addVintage(a.id, BEAUJ), () => a.confirmCost(a.id, BEAUJ, 1)].concat(adminOnly.slice(0, 6)).forEach(f => assert.throws(f, /do not have access|Access denied/));
   });
 });
 

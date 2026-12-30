@@ -36,7 +36,7 @@ function previewUploads(propertyId, csvContents) {
       wines = plan.wines;
       out[i] = {
         kind: plan.kind, label: plan.label, rows: f.report.rows.length, wines: wines.length, warnings: plan.warnings, updated: plan.updated,
-        added: plan.added, unmatched: plan.unmatched, missing: plan.missing, otherUnit: plan.otherUnit, older: plan.older
+        added: plan.added, unmatched: plan.unmatched, missing: plan.missing, otherUnit: plan.otherUnit, older: plan.older, costs: plan.costs
       };
     });
   });
