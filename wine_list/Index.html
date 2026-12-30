@@ -1,0 +1,990 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <style>
+    /* Same look as the P&L Tracker (pnl_tracker/Index.html). */
+    :root{--brand:#1F5FAD;--brand-dark:#163F73;--brand-soft:#E8EFF8;--ink:#1A1D21;--muted:#5A6069;--line:#E2E2DC;
+      --ground:#F6F6F3;--good:#1F5FAD;--bad:#9A4508;--bad-soft:#FFF4E8;--bad-line:#EBC9A3;--danger:#b3271b;}
+    *{box-sizing:border-box;}
+    [v-cloak]{display:none;}
+    body{font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;margin:0;background:var(--ground);color:var(--ink);font-size:14px;}
+    nav.top{background:#fff;border-bottom:1px solid var(--line);padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;}
+    nav.top .title{font-weight:700;font-size:16px;}
+    nav.top .tabs{display:flex;flex-wrap:wrap;gap:4px;}
+    nav.top .tab{background:none;border:none;padding:10px 14px;border-radius:8px;font-size:14px;color:#3D434B;cursor:pointer;min-height:40px;font-weight:400;}
+    nav.top .tab:hover:not(:disabled){background:#F1F2EF;}
+    nav.top .tab.active,nav.top .tab.active:hover:not(:disabled){background:var(--brand-soft);color:var(--brand-dark);font-weight:600;}
+    nav.top .tab .count{font-size:12px;color:var(--muted);margin-left:6px;font-weight:400;}
+    nav.top .who{margin-left:auto;font-size:12px;color:var(--muted);display:flex;gap:10px;align-items:center;}
+    main{max-width:1440px;margin:0 auto;padding:20px 16px 60px;display:flex;flex-direction:column;gap:16px;}
+    h1{margin:0;font-size:24px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;}
+    h2{margin:0;font-size:16px;}
+    h3{margin:0 0 6px;font-size:14px;}
+    .row{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between;}
+    .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;}
+    .field{display:flex;flex-direction:column;gap:4px;}
+    .field label{font-size:12px;color:var(--muted);}
+    select,input[type=text],input[type=email],input[type=number]{font:inherit;min-height:40px;padding:0 10px;border:1px solid #C9CCD1;border-radius:8px;background:#fff;color:var(--ink);}
+    button{font:inherit;font-weight:600;background:var(--brand);color:#fff;border:none;padding:0 16px;min-height:40px;border-radius:8px;cursor:pointer;}
+    button:hover:not(:disabled){background:var(--brand-dark);}
+    button:disabled{background:#C9CCD1;cursor:not-allowed;}
+    button.ghost{background:#fff;color:var(--ink);border:1px solid #C9CCD1;}
+    button.ghost:hover:not(:disabled){background:#F1F2EF;}
+    button.danger{background:var(--danger);}
+    button.small{min-height:30px;padding:0 10px;font-size:12px;}
+    button.link{background:none;color:var(--brand);padding:0;min-height:0;font-weight:600;}
+    button.link:hover:not(:disabled){background:none;text-decoration:underline;}
+    .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px;}
+    .card.flush{padding:0;overflow:hidden;}
+    .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));}
+    .stat .label{font-size:12px;color:var(--muted);font-weight:600;}
+    .stat .value{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;}
+    .stat .sub{font-size:12px;color:var(--muted);}
+    .good{color:var(--good);} .bad{color:var(--bad);} .muted{color:var(--muted);font-size:12px;}
+    .badge{display:inline-block;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;letter-spacing:.02em;white-space:nowrap;}
+    .badge.spike{background:#E8E9E6;color:#3D434B;} .badge.trend{background:var(--bad);color:#fff;}
+    .badge.impact{background:var(--bad-soft);color:#6B3608;border:1px solid #C9772E;}
+    .badge.st-correct{background:#E3F1DF;color:#2F6324;} .badge.st-review{background:#FFF3C9;color:#6B5000;} .badge.st-adjust{background:#B3401B;color:#fff;}
+    .badge.st-other{background:#E8E9E6;color:#3D434B;}
+    .banner{border-radius:10px;padding:12px 16px;font-size:13px;line-height:1.5;}
+    .banner.warn{background:var(--bad-soft);border:1px solid var(--bad-line);color:#4A2A0A;}
+    .banner.info{background:var(--brand-soft);border:1px solid #C9D8EE;color:var(--brand-dark);}
+    table{border-collapse:collapse;width:100%;}
+    th,td{padding:7px 10px;border-bottom:1px solid #EDEDE8;font-size:13px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;}
+    th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600;background:#FAFAF8;position:sticky;top:0;}
+    td:first-child,th:first-child{text-align:left;}
+    tr.sec td{background:var(--ground);font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#4A5058;padding-top:10px;}
+    .bar{position:relative;height:10px;background:#F3F4F1;border-radius:4px;min-width:120px;}
+    .bar .fill{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--brand);}
+    .drop{border:2px dashed #B9C6D6;border-radius:12px;padding:22px;text-align:center;cursor:pointer;background:#fff;display:block;}
+    .drop input{display:none;}
+    .checks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;}
+    .checks li{display:flex;gap:8px;align-items:flex-start;font-size:13px;}
+    .toast-stack{position:fixed;top:16px;right:16px;z-index:60;display:flex;flex-direction:column;gap:8px;max-width:340px;}
+    .toast{padding:10px 36px 10px 12px;border-radius:8px;font-weight:600;font-size:13px;box-shadow:0 2px 10px rgba(0,0,0,.18);position:relative;}
+    .toast-close{position:absolute;top:4px;right:4px;background:none;color:inherit;min-height:0;padding:4px 8px;opacity:.6;}
+    .toast-close:hover:not(:disabled){background:none;opacity:1;}
+    .s-loading{background:var(--brand-soft);color:var(--brand);} .s-success{background:#d4edda;color:#155724;} .s-error{background:#f8d7da;color:#721c24;}
+    .spin{display:inline-block;width:14px;height:14px;border:2px solid #cfe0ff;border-top-color:var(--brand);border-radius:50%;animation:s .8s linear infinite;vertical-align:middle;margin-right:6px;}
+    @keyframes s{to{transform:rotate(360deg);}}
+    .empty{padding:60px 20px;text-align:center;color:var(--muted);}
+    .overlay{position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:50;display:flex;align-items:center;justify-content:center;}
+    .modal{background:#fff;border-radius:12px;max-width:680px;width:94%;max-height:88vh;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:14px;}
+    .modal section{border-top:1px solid var(--line);padding-top:12px;}
+    .chip-list{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px;}
+    .chip-list li{background:#F1F3F4;border-radius:12px;padding:4px 6px 4px 10px;font-size:12px;display:flex;align-items:center;gap:6px;}
+    .chip-list li button{background:none;color:var(--danger);min-height:0;padding:0 4px;}
+    .chip-list li button:hover:not(:disabled){background:none;}
+    .pending-pill{font-size:12px;font-weight:700;color:var(--brand-dark);background:var(--brand-soft);padding:6px 10px;border-radius:999px;white-space:nowrap;}
+    .check-label{display:flex;gap:6px;align-items:center;font-size:13px;min-height:40px;cursor:pointer;}
+    input[type=checkbox]{width:18px;height:18px;}
+    .stat button.link{font-size:12px;}
+    /* the list: header row and wine column stay put while the rest scrolls */
+    .wl-scroll{max-height:75vh;overflow:auto;overscroll-behavior:contain;}
+    .wl-table{min-width:1340px;border-collapse:separate;border-spacing:0;}
+    .wl-table td,.wl-table th{text-align:left;vertical-align:top;}
+    .wl-table td.num,.wl-table th.num{text-align:right;}
+    .wl-table th{z-index:3;height:39px;}
+    .wl-table .pick{position:sticky;left:0;width:38px;min-width:38px;padding-right:0;}
+    .wl-table .wine{position:sticky;left:38px;white-space:normal;width:270px;min-width:270px;box-shadow:inset -1px 0 0 #E2E2DC;}
+    .wl-table td.pick,.wl-table td.wine{z-index:1;background:#fff;}
+    .wl-table th.pick,.wl-table th.wine{z-index:4;}
+    .wl-table .note{white-space:normal;min-width:150px;max-width:220px;}
+    .wl-table .sect{white-space:normal;min-width:130px;max-width:190px;}
+    .wl-table tr.sec td{position:sticky;top:38px;z-index:2;white-space:normal;}
+    .wl-table tr.sec .sec-label{position:sticky;left:10px;}
+    .wl-table tr.wine-row td[data-f]{cursor:text;}
+    .wl-table tr.wine-row:hover td{background:#F7F9FC;}
+    .wl-table tr.on td,.wl-table tr.on:hover td{background:var(--brand-soft);}
+    .wl-table tr.on input[type=text],.wl-table tr.on select{min-height:32px;padding:0 6px;font-size:13px;width:100%;}
+    .wl-table tr.on td.num input{text-align:right;}
+    button.cell{background:none;color:var(--ink);padding:0;min-height:0;font-size:13px;text-align:left;font-weight:700;}
+    button.cell:hover:not(:disabled){background:none;color:var(--brand);}
+    button.cell.unset{font-weight:400;color:var(--muted);}
+    button.ghost:disabled{background:#fff;color:#9AA0A8;}
+    .wl-table tr.on .sect{min-width:210px;}
+    .badges{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px;}
+    .badge.warn{background:var(--bad-soft);color:#6B3608;border:1px solid #C9772E;}
+    .badge.new{background:#5A3FA0;color:#fff;} .badge.on{background:var(--brand-soft);color:var(--brand-dark);} .badge.off{background:#E8E9E6;color:#3D434B;}
+    .bulk{background:var(--brand-soft);border:1px solid #C9D8EE;border-radius:10px;padding:10px 14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;}
+    .bulk select{min-height:34px;max-width:260px;}
+    /* sections */
+    .sx-table td,.sx-table th{text-align:left;}
+    .sx-table input[type=text],.sx-table select{min-height:34px;width:100%;}
+    .sx-table td.c,.sx-table th.c{text-align:center;}
+    .sx-title{display:flex;align-items:center;}
+    .sx-title.l1 input,.sx-title.l1 span{font-weight:700;}
+    .sx-btns{display:flex;gap:4px;justify-content:flex-end;}
+    .lk-table td{white-space:normal;vertical-align:top;}
+    .lk-choice{display:flex;gap:8px;align-items:flex-start;padding:3px 0;cursor:pointer;}
+    .lk-choice input{flex:none;margin:0;}
+    .savebar{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 16px;display:flex;gap:10px;align-items:center;z-index:3;}
+    .report-row{display:flex;flex-wrap:wrap;gap:4px 14px;justify-content:space-between;border-top:1px solid #F0F0EC;padding:8px 0;font-size:13px;}
+    details summary{cursor:pointer;color:var(--brand);font-weight:600;font-size:13px;}
+    details .names{font-size:12px;color:var(--muted);max-height:180px;overflow:auto;padding:6px 0 0;}
+  </style>
+</head>
+<body>
+<div id="app" v-cloak>
+  <div class="toast-stack">
+    <div v-for="t in toasts" :key="t.id" :class="['toast', 's-' + t.type]">{{ t.msg }}
+      <button class="toast-close" @click="dismissToast(t.id)" aria-label="Dismiss">×</button>
+    </div>
+  </div>
+
+  <div v-if="bootLoading" class="empty"><span class="spin"></span>Loading…</div>
+  <div v-else-if="!bootstrap.properties.length" class="empty">
+    No properties are set up for your account.<br>Signed in as {{ bootstrap.email || 'an unknown account' }}. Ask an administrator to add you.
+  </div>
+
+  <template v-else>
+    <nav class="top">
+      <div class="title">Wine List</div>
+      <select v-if="bootstrap.properties.length > 1" aria-label="Property" :value="activeProperty && activeProperty.id" @change="onPropertyChange($event.target.value, $event.target)">
+        <option v-for="p in bootstrap.properties" :key="p.id" :value="p.id">{{ p.name }}</option>
+      </select>
+      <div class="tabs" role="tablist">
+        <button v-for="v in views" :key="v.key" role="tab" :aria-selected="view === v.key" :class="['tab', { active: view === v.key }]" @click="go(v.key)">{{ v.label }}</button>
+      </div>
+      <div class="who">
+        <span>{{ session.email || bootstrap.email }}<template v-if="bootstrap.isGlobalAdmin"> · global admin</template><template v-else-if="session.isAdmin"> · admin</template></span>
+        <button v-if="session.isAdmin" class="ghost small" @click="openSettings">Settings</button>
+      </div>
+    </nav>
+
+    <main>
+      <div v-if="loading && !loaded" class="muted"><span class="spin"></span>Loading…</div>
+      <div v-else-if="loadError" class="banner warn">{{ loadError }}</div>
+
+      <!-- ============================== WINE LIST ============================== -->
+      <template v-if="loaded && view === 'list'">
+        <div class="row">
+          <h1>{{ activeProperty.name }} · Wine list</h1>
+          <div class="controls">
+            <span class="pending-pill" v-if="pendingCount || syncing">{{ syncing ? 'Saving…' : pendingCount + ' wine' + (pendingCount === 1 ? '' : 's') + ' not saved yet' }}</span>
+            <button class="small" @click="syncPending(true)" :disabled="syncing || !pendingCount">Save now</button>
+            <button class="ghost small" @click="loadData()" :disabled="loading">Refresh</button>
+          </div>
+        </div>
+
+        <div v-if="!wines.length" class="card empty">
+          No wines yet.
+          <template v-if="session.isAdmin"><br><br><button @click="go('upload')">Upload an inventory report</button></template>
+          <template v-else> An administrator uploads the first inventory report.</template>
+        </div>
+        <template v-else>
+          <div class="grid">
+            <div v-for="c in cards" :key="c.label" class="card stat"><div class="label">{{ c.label }}</div>
+              <div :class="['value', { bad: c.warn && c.n }]">{{ c.n }}</div>
+              <div class="sub">{{ c.sub }}<template v-if="c.n && filter !== c.show"> · <button class="link" @click="filter = c.show">Show</button></template></div></div>
+          </div>
+
+          <div class="row">
+            <div class="controls">
+              <div class="field"><label for="filter">Show</label>
+                <select id="filter" v-model="filter"><option v-for="f in FILTERS" :key="f.key" :value="f.key">{{ f.label }} ({{ counts[f.key] }})</option></select></div>
+              <div class="field"><label for="group">Arrange</label>
+                <select id="group" v-model="arrange"><option value="name">By section, then name</option><option value="price">By section, then price</option><option value="flat">One list, A to Z</option></select></div>
+              <div class="field"><label for="search">Find a wine</label><input id="search" type="text" v-model="search" placeholder="Name, bin, vendor…" style="width:200px"></div>
+            </div>
+            <div class="controls">
+              <input type="text" v-model="newItem" aria-label="R365 item name of a wine to add" placeholder="R365 item name" style="width:200px" @keydown.enter.prevent="addWine">
+              <button class="ghost" @click="addWine" :disabled="!newItem.trim() || adding">Add a wine</button>
+            </div>
+          </div>
+          <div class="muted" v-if="filterHint">{{ filterHint }}</div>
+
+          <div v-if="pickedItems.length" class="bulk">
+            <b>{{ pickedItems.length }} selected</b>
+            <select aria-label="Set status" @change="bulkEdit('status', $event)"><option value="">Set status…</option><option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option></select>
+            <select aria-label="Set section" @change="bulkEdit('section', $event)"><option value="">Set section…</option><option v-for="s in sections" :key="s.id" :value="s.id">{{ paths[s.id] }}</option></select>
+            <button class="ghost small" @click="bulkToastPrice">Use Toast price</button>
+            <button v-if="session.isAdmin" class="danger small" @click="deletePicked">Delete</button>
+            <button class="link" @click="picked = {}">Clear</button>
+          </div>
+
+          <div class="card flush"><div class="wl-scroll">
+            <table class="wl-table">
+              <thead><tr>
+                <th class="pick"><input type="checkbox" aria-label="Select every wine shown" :checked="allPicked" @change="pickAll($event.target.checked)"></th>
+                <th class="wine">Wine</th><th>Vintage</th><th class="sect">Section</th><th>Bin</th><th class="num">Price</th><th class="num">Toast</th><th class="num">Cost</th>
+                <th class="num">Count</th><th class="num">Par</th><th>Last purchase</th><th>Storage</th><th>Status</th><th class="note">Notes</th></tr></thead>
+              <tbody>
+                <template v-for="r in rows" :key="r.id">
+                  <tr v-if="r.head" class="sec"><td colspan="14"><span class="sec-label">{{ r.head }} · {{ r.n }}</span></td></tr>
+                  <tr v-else :class="['wine-row', { on: active === r.w.item }]" @click="openRow(r.w.item, $event)" @keydown="rowKey(r.w.item, $event)" :data-item="r.w.item">
+                    <td class="pick" @click.stop><input type="checkbox" :aria-label="'Select ' + r.w.item" v-model="picked[r.w.item]"></td>
+                    <td class="wine" data-f="name">
+                      <input v-if="active === r.w.item" type="text" v-typed="r.w.name" @change="edit(r.w.item, 'name', $event.target.value)" aria-label="Name on the list" placeholder="Name on the list">
+                      <button v-else :class="['cell', { unset: !r.w.name }]">{{ r.w.name || 'No name yet' }}</button>
+                      <div class="muted">{{ r.w.item }}</div>
+                      <button v-if="active === r.w.item" class="link" style="font-size:12px" @click.stop="addVintage(r.w.item)" :disabled="adding">Add another vintage</button>
+                      <div class="badges" v-if="r.flags.length"><span v-for="f in r.flags" :key="f" class="badge warn">{{ f }}</span></div>
+                      <div class="muted" v-if="syncStatus[r.w.item]" style="margin-top:3px">
+                        <span v-if="syncStatus[r.w.item] === 'pending'" class="badge spike">not saved</span>
+                        <template v-else-if="syncStatus[r.w.item] === 'syncing'"><span class="spin"></span>saving</template>
+                        <span v-else-if="syncStatus[r.w.item] === 'synced'" class="good">✓ saved</span>
+                        <span v-else class="badge trend" style="white-space:normal">{{ syncErrors[r.w.item] }}</span></div></td>
+                    <td data-f="vintage"><input v-if="active === r.w.item" type="text" v-typed="r.w.vintage" @change="edit(r.w.item, 'vintage', $event.target.value)" aria-label="Vintage" style="width:60px"><template v-else>{{ r.w.vintage }}</template></td>
+                    <td data-f="section" class="sect"><select v-if="active === r.w.item" :value="r.w.section" @change="edit(r.w.item, 'section', $event.target.value)" aria-label="Section">
+                        <option value="">No section</option><option v-for="s in sections" :key="s.id" :value="s.id">{{ paths[s.id] }}</option></select>
+                      <span v-else :title="paths[r.w.section]">{{ titles[r.w.section] || '—' }}</span></td>
+                    <td data-f="bin"><input v-if="active === r.w.item" type="text" v-typed="r.w.bin" @change="edit(r.w.item, 'bin', $event.target.value)" aria-label="Bin" style="width:60px"><template v-else>{{ r.w.bin }}</template></td>
+                    <td data-f="price" class="num"><input v-if="active === r.w.item" type="text" inputmode="decimal" v-typed="r.w.price" @change="edit(r.w.item, 'price', $event.target.value, $event.target)" aria-label="Menu price" style="width:72px"><b v-else>{{ money(r.w.price) }}</b></td>
+                    <td class="num" :title="r.w.toastName && 'Linked to ' + r.w.toastName">{{ money(r.w.toastPrice) }}
+                      <div v-if="r.w.toastPrice != null && r.w.price == null"><button class="link" style="font-size:12px" @click.stop="edit(r.w.item, 'price', r.w.toastPrice)" :aria-label="'Use the Toast price for ' + r.w.item">Use it</button></div></td>
+                    <td class="num">{{ cost(r.w.cost) }}<div class="muted" :title="r.w.uom"><template v-if="r.w.cost && r.w.price">{{ Math.round(r.w.cost / r.w.price * 100) }}% · </template>{{ r.w.uom }}</div>
+                      <button v-if="r.w.costIssue && r.w.cost > 0" class="link" style="font-size:12px" @click.stop="confirmCost(r.w)" :aria-label="'The cost of ' + r.w.item + ' is right'">Cost is right</button></td>
+                    <td class="num">{{ qty(r.w.count) }}</td>
+                    <td data-f="par" class="num"><input v-if="active === r.w.item" type="text" inputmode="decimal" v-typed="r.w.par" @change="edit(r.w.item, 'par', $event.target.value, $event.target)" aria-label="Par" style="width:52px"><template v-else>{{ qty(r.w.par) }}</template>
+                      <div class="muted bad" v-if="toOrder(r.w)">order {{ toOrder(r.w) }}</div></td>
+                    <td>{{ dayLabel(r.w.lastPurchase) }}<div class="muted" style="white-space:normal">{{ r.w.vendor }}</div></td>
+                    <td data-f="storage"><input v-if="active === r.w.item" type="text" v-typed="r.w.storage" @change="edit(r.w.item, 'storage', $event.target.value)" aria-label="Storage" style="width:90px"><template v-else>{{ r.w.storage }}</template></td>
+                    <td data-f="status"><select v-if="active === r.w.item" :value="r.w.status" @change="edit(r.w.item, 'status', $event.target.value)" aria-label="Status" style="width:88px"><option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option></select>
+                      <span v-else :class="['badge', { New: 'new', 'On list': 'on', 'Off list': 'off' }[r.w.status]]">{{ r.w.status }}</span></td>
+                    <td data-f="notes" class="note"><input v-if="active === r.w.item" type="text" v-typed="r.w.notes" @change="edit(r.w.item, 'notes', $event.target.value)" aria-label="Notes"><template v-else>{{ r.w.notes }}</template></td>
+                  </tr>
+                </template>
+                <tr v-if="!rows.length"><td colspan="14" class="muted" style="padding:20px">No wine matches.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-if="hiddenRows" style="padding:12px 16px"><button class="ghost" @click="limit = Infinity">Show {{ hiddenRows }} more</button></div></div>
+          <div class="muted">Click a wine to edit it. <b>Enter</b> goes to the same field of the next wine, <b>Tab</b> to the next field, <b>Esc</b> closes the row. Edits are saved every {{ SYNC_SECONDS }} seconds, or with <b>Save now</b>.
+            A wine you edit stays in place until you change what is shown.</div>
+        </template>
+      </template>
+
+      <!-- ============================== SECTIONS ============================== -->
+      <template v-if="loaded && view === 'sections'">
+        <div class="row">
+          <div><h1>{{ activeProperty.name }} · Sections</h1>
+            <div class="muted" style="margin-top:4px">The outline of the printed list, top to bottom. A section moves with everything under it, and wines stay with their section when it is moved or renamed.</div></div>
+          <button v-if="session.isAdmin" class="ghost" @click="addSection(outline.length, 1)">Add a section</button>
+        </div>
+        <div v-if="!session.isAdmin" class="banner info">Only an administrator of this property can change sections.</div>
+        <div v-if="sectionsError" class="banner warn">{{ sectionsError }}</div>
+        <div v-if="!outline.length" class="card empty">No sections yet.<template v-if="session.isAdmin"> Add the first one, for example Sparkling Wine.</template></div>
+        <div v-else class="card flush" style="overflow:visible">
+          <div style="overflow-x:auto"><table class="sx-table">
+            <thead><tr><th style="min-width:280px">Title</th><th style="min-width:130px">Level</th><th style="min-width:200px">Subtext</th><th class="c">New page</th><th class="c">Hidden</th><th class="c">Wines on the list</th><th v-if="session.isAdmin"></th></tr></thead>
+            <tbody>
+              <tr v-for="(s, i) in outline" :key="s.key">
+                <td><div :class="['sx-title', 'l' + s.level]" :style="{ paddingLeft: (s.level - 1) * 24 + 'px' }">
+                  <input v-if="session.isAdmin" type="text" v-model="s.title" :aria-label="'Title of section ' + (i + 1)" :data-key="s.key" placeholder="Title"><span v-else>{{ s.title }}</span></div></td>
+                <td><select v-if="session.isAdmin" v-model.number="s.level" :aria-label="'Level of ' + s.title"><option v-for="(name, n) in LEVELS" :key="n" :value="Number(n)">{{ n }} · {{ name }}</option></select><template v-else>{{ LEVELS[s.level] }}</template></td>
+                <td><input v-if="session.isAdmin" type="text" v-model="s.subtext" :aria-label="'Subtext of ' + s.title"><template v-else>{{ s.subtext }}</template></td>
+                <td class="c"><input type="checkbox" v-model="s.newPage" :disabled="!session.isAdmin" :aria-label="s.title + ' starts a new page'"></td>
+                <td class="c"><input type="checkbox" v-model="s.hidden" :disabled="!session.isAdmin" :aria-label="'Leave ' + s.title + ' off the printed list'"></td>
+                <td class="c">{{ sectionCounts[s.id] || '' }}</td>
+                <td v-if="session.isAdmin"><div class="sx-btns">
+                  <button class="ghost small" @click="moveSection(i, -1)" :disabled="i === 0" :aria-label="'Move ' + s.title + ' up'">↑</button>
+                  <button class="ghost small" @click="moveSection(i, 1)" :disabled="blockEnd(i) >= outline.length" :aria-label="'Move ' + s.title + ' down'">↓</button>
+                  <button class="ghost small" @click="addSection(i + 1, Math.min(4, s.level + 1))" :disabled="s.level === 4" :aria-label="'Add a section inside ' + s.title">Add inside</button>
+                  <button class="ghost small" @click="removeSection(i)" :aria-label="'Delete ' + s.title">×</button></div></td>
+              </tr>
+            </tbody>
+          </table></div>
+          <div v-if="session.isAdmin" class="savebar">
+            <button @click="saveSections" :disabled="!sectionsDirty || savingSections">{{ savingSections ? 'Saving…' : 'Save sections' }}</button>
+            <button class="ghost" @click="resetOutline" :disabled="!sectionsDirty || savingSections">Discard changes</button>
+            <span class="muted">{{ sectionsDirty ? 'Changes are not saved yet.' : 'All changes saved.' }}</span>
+          </div>
+        </div>
+      </template>
+
+      <!-- ============================== TOAST LINKS ============================== -->
+      <template v-if="loaded && view === 'links'">
+        <div><h1>{{ activeProperty.name }} · Toast links</h1>
+          <div class="muted" style="margin-top:4px">A wine gets its Toast price from the button named BTL and its R365 item name, or named exactly as the item. Link the others to their button here once, and later uploads follow the link. Nothing changes in Toast. A button renamed in Toast to match its item needs no link.</div></div>
+        <div v-if="links.error" class="banner warn">{{ links.error }}</div>
+        <div v-if="!links.data && !links.error" class="muted"><span class="spin"></span>Looking for the likely buttons…</div>
+        <div v-else-if="links.data && !links.data.buttons.length" class="card empty">No Toast buttons on file. <template v-if="session.isAdmin"><br><br><button @click="go('upload')">Upload the Toast menu item export</button></template><template v-else>An administrator uploads the Toast menu item export.</template></div>
+        <template v-else-if="links.data">
+          <div class="row">
+            <div class="controls">
+              <div class="field"><label for="link-show">Show</label><select id="link-show" v-model="links.show">
+                <option v-for="g in linkGroups" :key="g.key" :value="g.key">{{ g.label }} ({{ g.items.length }})</option></select></div>
+              <div class="field"><label for="link-search">Find a wine</label><input id="link-search" type="text" v-model="links.search" placeholder="Item name…" style="width:200px"></div>
+            </div>
+            <button v-if="links.show === 'suggested' && clearMatches.length" class="ghost" @click="pickClear">Tick the {{ clearMatches.length }} clear matches</button>
+          </div>
+          <datalist id="toast-buttons"><option v-for="b in toastNames" :key="b" :value="b"></option></datalist>
+          <div class="card flush" style="overflow:visible">
+            <div style="overflow-x:auto"><table class="sx-table lk-table">
+              <thead><tr><th style="min-width:260px">Wine in R365</th><th>Cost</th><th style="min-width:380px">Toast button</th><th style="min-width:240px">{{ links.show === 'linked' ? '' : 'Another button' }}</th></tr></thead>
+              <tbody>
+                <tr v-for="w in linkRows" :key="w.item">
+                  <td><b>{{ w.item }}</b><div class="muted">{{ w.uom }}<template v-if="w.count != null"> · {{ qty(w.count) }} in stock</template></div></td>
+                  <td>{{ cost(w.cost) }}</td>
+                  <template v-if="links.show === 'linked'">
+                    <td>{{ w.toastName }} · <b v-if="w.toastPrice != null">{{ money(w.toastPrice) }}</b><span v-else class="bad">no longer live in Toast</span></td>
+                    <td><button class="ghost small" @click="unlink(w.item)" :disabled="links.saving">Remove link</button></td>
+                  </template>
+                  <template v-else>
+                    <td><label v-for="s in links.data.suggestions[w.item] || []" :key="s.name" class="lk-choice">
+                        <input type="checkbox" :checked="links.picks[w.item] === s.name" @change="pickLink(w.item, $event.target.checked ? s.name : '')">
+                        <span>{{ s.name }} · <b>{{ money(s.price) }}</b></span></label>
+                      <span v-if="!links.data.suggestions[w.item]" class="muted">No button looks like it.</span></td>
+                    <td><input type="text" list="toast-buttons" :value="otherPick(w.item)" @change="pickOther(w.item, $event.target)" :aria-label="'Another Toast button for ' + w.item" placeholder="Type to search Toast"></td>
+                  </template>
+                </tr>
+                <tr v-if="!linkRows.length"><td colspan="4" class="muted" style="padding:20px">No wine here.</td></tr>
+              </tbody>
+            </table></div>
+            <div v-if="links.show !== 'linked'" class="savebar">
+              <button @click="saveLinks" :disabled="!pickedLinks.length || links.saving">{{ links.saving ? 'Saving…' : 'Link ' + pickedLinks.length + (pickedLinks.length === 1 ? ' wine' : ' wines') }}</button>
+              <button class="ghost" @click="links.picks = {}" :disabled="!pickedLinks.length || links.saving">Clear</button>
+              <span class="muted">Check the vintage and the size before you link.</span>
+            </div>
+          </div>
+        </template>
+      </template>
+
+      <!-- ============================== UPLOAD ============================== -->
+      <template v-if="loaded && view === 'upload'">
+        <h1>{{ activeProperty.name }} · Upload reports</h1>
+        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr));align-items:start">
+          <div class="card" style="display:flex;flex-direction:column;gap:12px">
+            <label class="drop" for="csv-file" @dragover.prevent @drop.prevent="onFiles($event.dataTransfer.files)">
+              <b>Choose CSV files</b><br><span class="muted">One or several. Each is recognized by its columns.</span>
+              <input id="csv-file" type="file" accept=".csv" multiple @change="onFiles($event.target.files); $event.target.value = ''">
+            </label>
+            <div v-for="u in ups" :key="u.id" class="card" style="display:flex;flex-direction:column;gap:8px">
+              <div class="row" style="align-items:center"><h2>{{ u.preview ? u.preview.label : u.name }}</h2><button class="link" @click="removeUpload(u)" :disabled="savingUploads">Remove</button></div>
+              <div v-if="u.preview" class="muted">{{ u.name }}</div>
+              <div v-if="!u.preview && !u.error" class="muted"><span class="spin"></span>Reading the file…</div>
+              <div v-if="u.error" class="banner warn">{{ u.error }}<br><span class="muted">Nothing was changed.</span></div>
+              <ul v-if="u.preview && !u.error" class="checks">
+                <li><b class="good">✓</b><span>{{ uploadSummary(u.preview) }}</span></li>
+                <li v-for="d in uploadDetails(u.preview)" :key="d.label"><b :class="d.info ? 'good' : 'bad'">{{ d.info ? '+' : '!' }}</b>
+                  <details><summary>{{ d.label }}</summary><div class="names"><div v-for="n in d.names" :key="n">{{ n }}</div></div></details></li>
+              </ul>
+            </div>
+            <div v-if="readyUploads.length" class="controls">
+              <button @click="commitUploads" :disabled="savingUploads">{{ savingUploads ? 'Saving…' : 'Save ' + (readyUploads.length === 1 ? 'report' : readyUploads.length + ' reports') }}</button>
+              <button class="ghost" @click="ups = []" :disabled="savingUploads">Cancel</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 style="margin-bottom:8px">The three reports</h2>
+            <div v-for="r in uploads" :key="r.key" class="report-row">
+              <div style="flex:1 1 240px"><b>{{ r.label }}</b><div class="muted">{{ REPORT_HELP[r.key] }}</div></div>
+              <div class="muted">{{ r.last ? 'Last: ' + dayLabel(r.last.at) + (r.last.by ? ' by ' + r.last.by : '') : 'Not uploaded yet' }}</div>
+            </div>
+            <div class="muted" style="margin-top:8px">Uploads never change what you type in the list: names, sections, prices, pars, status and notes.</div>
+          </div>
+        </div>
+
+        <div v-if="bootstrap.isGlobalAdmin" class="card" style="max-width:820px;display:flex;flex-direction:column;gap:10px">
+          <h2>Copy from the old wine list spreadsheet</h2>
+          <p class="muted" style="margin:0">Reads its List and Sections sheets once. The old spreadsheet is not changed.</p>
+          <div class="controls"><input type="text" v-model="old.link" aria-label="Link of the old spreadsheet" placeholder="https://docs.google.com/spreadsheets/d/…" style="flex:1 1 300px" @input="old.preview = null">
+            <button class="ghost" @click="previewOld" :disabled="!old.link.trim() || old.busy">{{ old.busy && !old.preview ? 'Reading…' : 'Check it' }}</button></div>
+          <div v-if="old.error" class="banner warn">{{ old.error }}</div>
+          <template v-if="old.preview">
+            <ul class="checks">
+              <li><b class="good">✓</b><span><b>{{ old.preview.name }}</b>: {{ old.preview.sections }} sections and {{ old.preview.wines }} wines ({{ old.preview.onList }} on the list, {{ old.preview.offList }} off it, {{ old.preview.isNew }} new).</span></li>
+              <li v-for="w in old.preview.warnings" :key="w"><b class="bad">!</b><span>{{ w }}</span></li>
+            </ul>
+            <div v-if="old.preview.replacesWines || old.preview.replacesSections" class="banner warn">This replaces everything on file for {{ activeProperty.name }}: {{ old.preview.replacesWines }} wines and {{ old.preview.replacesSections }} sections. It cannot be undone here.</div>
+            <div class="controls"><button @click="commitOld" :disabled="old.busy">{{ old.busy ? 'Copying…' : 'Copy into ' + activeProperty.name }}</button></div>
+          </template>
+        </div>
+      </template>
+    </main>
+
+    <!-- ============================== SETTINGS ============================== -->
+    <div class="overlay" v-if="settingsDraft" @click.self="closeSettings">
+      <div class="modal" role="dialog" aria-modal="true" aria-label="Settings">
+        <h2>Settings · {{ activeProperty && activeProperty.name }}</h2>
+        <div class="banner warn" v-if="settingsError">{{ settingsError }}</div>
+        <section>
+          <h3>Property admins</h3>
+          <p class="muted" style="margin:0 0 6px">Can upload reports, change sections and these settings, and delete wines for this property. Global admins can always do everything.</p>
+          <ul class="chip-list"><li v-for="e in settingsDraft.propertyAdmins" :key="e">{{ e }}<button @click="settingsDraft.propertyAdmins = settingsDraft.propertyAdmins.filter(x => x !== e)" :aria-label="'Remove ' + e">×</button></li></ul>
+          <div class="controls" style="margin-top:6px"><input type="email" ref="firstSettingsInput" v-model="newAdmin" placeholder="name@company.com" style="flex:1" @keydown.enter.prevent="addEmail('propertyAdmins', 'newAdmin')"><button class="ghost" @click="addEmail('propertyAdmins', 'newAdmin')">Add</button></div>
+        </section>
+        <section>
+          <h3>Property users</h3>
+          <p class="muted" style="margin:0 0 6px">Can edit and add wines, and link them to Toast buttons, for this property.</p>
+          <ul class="chip-list"><li v-for="e in settingsDraft.propertyUsers" :key="e">{{ e }}<button @click="settingsDraft.propertyUsers = settingsDraft.propertyUsers.filter(x => x !== e)" :aria-label="'Remove ' + e">×</button></li></ul>
+          <div class="controls" style="margin-top:6px"><input type="email" v-model="newUser" placeholder="name@company.com" style="flex:1" @keydown.enter.prevent="addEmail('propertyUsers', 'newUser')"><button class="ghost" @click="addEmail('propertyUsers', 'newUser')">Add</button></div>
+        </section>
+        <section v-if="bootstrap.isGlobalAdmin">
+          <h3>Global admins</h3>
+          <p class="muted" style="margin:0 0 6px">Admin on every property. Only global admins see this list.</p>
+          <div class="banner warn" v-if="globalError">{{ globalError }}</div>
+          <template v-if="globalDraft">
+            <ul class="chip-list"><li v-for="e in globalDraft" :key="e">{{ e }}<button @click="removeGlobalAdmin(e)" :aria-label="'Remove ' + e">×</button></li></ul>
+            <div class="controls" style="margin-top:6px"><input type="email" v-model="newGlobal" placeholder="name@company.com" style="flex:1" @keydown.enter.prevent="addGlobalAdmin"><button class="ghost" @click="addGlobalAdmin">Add</button>
+              <button class="ghost" @click="saveGlobalAdmins">Save global admins</button></div>
+          </template>
+        </section>
+        <div class="controls" style="justify-content:flex-end">
+          <button class="ghost" @click="closeSettings">Cancel</button>
+          <button @click="saveSettingsDraft">Save settings</button>
+        </div>
+      </div>
+    </div>
+  </template>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/vue@3.4.31/dist/vue.global.prod.js"></script>
+<script>
+  const SYNC_SECONDS = 20, FIRST_ROWS = 300;
+  const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const STATUSES = ['New', 'On list', 'Off list'];
+  const LEVELS = { 1: 'Style', 2: 'Country', 3: 'Region', 4: 'Appellation' };
+  const REPORT_ORDER = ['inventory', 'purchases', 'toast'];
+  const REPORT_HELP = {
+    inventory: 'R365 Variance Details, as CSV. Sets every count, the unit and the cost, and adds new wines.',
+    purchases: 'R365 Receiving by Purchased Item, as CSV. Sets the vendor and the last purchase, and adds new wines.',
+    toast: 'Toast menu item export, as CSV. Sets every Toast price, from the button named BTL and the R365 item name, named exactly as the item, or linked on the Toast links tab.'
+  };
+  const onList = w => w.status === 'On list';
+  /** What can be wrong with a wine. `flag` shows on its row; every key is also a choice under Show. */
+  const PROBLEMS = [
+    { key: 'incomplete', label: 'Missing name, section or price', test: w => onList(w) && (!w.name || !w.section || w.price == null),
+      flag: w => 'No ' + [!w.name && 'name', !w.section && 'section', w.price == null && 'price'].filter(Boolean).join(', no ') },
+    { key: 'out', label: 'On the list, none in stock', test: w => onList(w) && w.count === 0, flag: () => 'None in stock' },
+    { key: 'uncounted', label: 'On the list, not in the last inventory', test: (w, up) => up.inventory && onList(w) && w.count == null, flag: () => 'Not in the last inventory' },
+    { key: 'toast', label: 'Price differs from Toast', test: w => onList(w) && w.price != null && w.toastPrice != null && w.price !== w.toastPrice, flag: w => 'Toast has $' + w.toastPrice },
+    { key: 'cost', label: 'Cost to check', test: w => !!w.costIssue && (onList(w) || w.count > 0), flag: w => w.costIssue,
+      hint: 'The invoice import can mix up case and bottle. Correct a wrong cost in R365 and upload again, or press "Cost is right".' },
+    { key: 'nobutton', label: 'On the list, no Toast button', test: (w, up) => up.toast && onList(w) && w.toastPrice == null, flag: () => 'No Toast button',
+      hint: 'If Toast names the wine differently, link it on the Toast links tab.' }
+  ];
+  const toOrder = w => (w.par && w.count != null && w.count < w.par && w.status !== 'Off list' ? Math.ceil(w.par - w.count) : 0);
+  const FILTERS = [
+    { key: 'all', label: 'Every wine', test: () => true },
+    { key: 'on', label: 'On the list', test: onList },
+    { key: 'new', label: 'New, to set up', test: w => w.status === 'New', hint: 'Give each wine a name, a section and a price, then set it to On list or Off list.' },
+    { key: 'off', label: 'Off the list', test: w => w.status === 'Off list' }
+  ].concat(PROBLEMS, [
+    { key: 'unlisted', label: 'In stock, off the list', test: w => w.status === 'Off list' && w.count > 0 },
+    { key: 'par', label: 'Below par', test: w => toOrder(w) > 0 }
+  ]);
+
+  // google.script.run as a promise.
+  const gas = (name, ...args) => new Promise((resolve, reject) => {
+    google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[name](...args);
+  });
+  /** Read a file as text: UTF-8, or Windows-1252 when it is not valid UTF-8 (the Toast export). */
+  const readText = async file => {
+    const buf = await file.arrayBuffer();
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+    catch (err) { return new TextDecoder('windows-1252').decode(buf); }
+  };
+  const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+
+  Vue.createApp({
+    data() {
+      return {
+        STATUSES, LEVELS, FILTERS, REPORT_HELP, SYNC_SECONDS, toOrder,
+        bootLoading: true, bootstrap: { email: '', isGlobalAdmin: false, properties: [] },
+        activeProperty: null, view: 'list', loaded: false, loading: false, loadError: '',
+        session: { email: '', isAdmin: false }, settings: { propertyAdmins: [], propertyUsers: [] },
+        wines: [], sections: [], sectionsSaved: '', uploads: [],
+        filter: 'on', arrange: 'name', search: '', limit: FIRST_ROWS, placed: [],
+        active: null, picked: {}, newItem: '', adding: false,
+        pending: {}, syncStatus: {}, syncErrors: {}, syncing: false,
+        outline: [], outlineSaved: '[]', sectionsError: '', savingSections: false, keySeq: 0,
+        links: { data: null, error: '', show: 'suggested', search: '', picks: {}, saving: false },
+        ups: [], upSeq: 0, previewRun: 0, savingUploads: false,
+        old: { link: '', preview: null, error: '', busy: false },
+        settingsDraft: null, settingsError: '', newAdmin: '', newUser: '',
+        globalDraft: null, globalError: '', newGlobal: '',
+        toasts: [], toastSeq: 0
+      };
+    },
+    computed: {
+      views() {
+        const v = [{ key: 'list', label: 'Wine list' }, { key: 'sections', label: 'Sections' }, { key: 'links', label: 'Toast links' }];
+        return this.session.isAdmin ? v.concat({ key: 'upload', label: 'Upload' }) : v;
+      },
+      pendingCount() { return Object.keys(this.pending).length; },
+      uploaded() { const u = {}; this.uploads.forEach(r => { u[r.key] = !!r.last; }); return u; },
+      /** Every wine by item name, unsaved edits included. */
+      current() { const m = {}; this.wines.forEach(w => { m[w.item] = this.pending[w.item] ? Object.assign({}, w, this.pending[w.item]) : w; }); return m; },
+      counts() {
+        const n = {}, all = Object.values(this.current);
+        FILTERS.forEach(f => { n[f.key] = all.filter(w => f.test(w, this.uploaded)).length; });
+        return n;
+      },
+      cards() {
+        const n = this.counts;
+        return [
+          { label: 'On the list', n: n.on, sub: 'of ' + plural(n.all, 'wine'), show: 'on' },
+          { label: 'New, to set up', n: n.new, sub: 'added by uploads', show: 'new', warn: true },
+          { label: 'Incomplete', n: n.incomplete, sub: 'no name, section or price', show: 'incomplete', warn: true },
+          { label: 'None in stock', n: n.out, sub: 'still on the list', show: 'out', warn: true },
+          { label: 'Price differs from Toast', n: n.toast, sub: 'on the list', show: 'toast', warn: true }
+        ];
+      },
+      filterHint() { return (FILTERS.filter(f => f.key === this.filter)[0] || {}).hint || ''; },
+      titles() { const t = {}; this.sections.forEach(s => { t[s.id] = s.title; }); return t; },
+      /** Section ID → 'France › Burgundy › Côte de Nuits'. */
+      paths() {
+        const p = {}, above = [];
+        this.sections.forEach(s => {
+          while (above.length && above[above.length - 1].level >= s.level) above.pop();
+          above.push(s);
+          p[s.id] = above.map(x => x.title).join(' › ');
+        });
+        return p;
+      },
+      rows() {
+        const out = [];
+        let n = 0;
+        this.placed.forEach(g => {
+          const items = g.items.filter(i => this.current[i]);
+          if (!items.length || n >= this.limit) return;
+          if (g.head) out.push({ id: 'h-' + g.id, head: g.head, n: items.length });
+          items.slice(0, this.limit - n).forEach(i => {
+            const w = this.current[i];
+            out.push({ id: i, w: w, flags: PROBLEMS.filter(p => p.test(w, this.uploaded)).map(p => p.flag(w)) });
+          });
+          n += items.length;
+        });
+        return out;
+      },
+      shownItems() { return [].concat(...this.placed.map(g => g.items)).filter(i => this.current[i]); },
+      hiddenRows() { return Math.max(0, this.shownItems.length - this.limit); },
+      pickedItems() { return this.shownItems.filter(i => this.picked[i]); },
+      allPicked() { return this.shownItems.length > 0 && this.pickedItems.length === this.shownItems.length; },
+      sectionCounts() { const n = {}; Object.values(this.current).filter(onList).forEach(w => { n[w.section] = (n[w.section] || 0) + 1; }); return n; },
+      sectionsDirty() { return this.outlineText() !== this.outlineSaved; },
+      /** Wines for the Toast links tab. A link whose button is gone is listed under Linked. */
+      linkGroups() {
+        const s = this.links.data ? this.links.data.suggestions : {}, open = this.wines.filter(w => w.toastPrice == null && !w.toastName);
+        return [
+          { key: 'suggested', label: 'With a suggestion', items: open.filter(w => s[w.item]) },
+          { key: 'none', label: 'Without a suggestion', items: open.filter(w => !s[w.item]) },
+          { key: 'linked', label: 'Linked', items: this.wines.filter(w => w.toastName) }
+        ];
+      },
+      linkRows() {
+        const q = this.links.search.trim().toLowerCase();
+        return this.linkGroups.filter(g => g.key === this.links.show)[0].items.filter(w => w.item.toLowerCase().indexOf(q) !== -1)
+          .sort((a, b) => a.item.localeCompare(b.item));
+      },
+      clearMatches() { return this.linkRows.filter(w => (this.links.data.suggestions[w.item] || [{}])[0].close); },
+      pickedLinks() { return Object.keys(this.links.picks); },
+      toastNames() { return Array.from(new Set(this.links.data.buttons.map(b => b.name))).sort((a, b) => a.localeCompare(b)); },
+      readyUploads() { return this.ups.filter(u => u.preview && !u.error); },
+      unsaved() { return this.pendingCount > 0 || this.sectionsDirty || this.pickedLinks.length > 0; }
+    },
+    watch: {
+      filter() { this.place(); }, arrange() { this.place(); }, search() { this.place(); }
+    },
+    mounted() {
+      this.loadBootstrap();
+      setInterval(() => { if (this.pendingCount && !this.syncing) this.syncPending(false); }, SYNC_SECONDS * 1000);
+      window.addEventListener('beforeunload', e => { if (this.unsaved) { e.preventDefault(); e.returnValue = ''; } });
+      window.addEventListener('keydown', e => { if (e.key === 'Escape' && this.settingsDraft) this.closeSettings(); });
+    },
+    methods: {
+      /* ---------- formatting ---------- */
+      money(v) { return v == null ? '' : '$' + v.toLocaleString('en-US', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 }); },
+      cost(v) { return v == null ? '' : '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); },
+      qty(v) { return v == null ? '' : String(Math.round(v * 100) / 100); },
+      dayLabel(iso) {
+        if (!iso) return '';
+        const d = new Date(iso.length === 10 ? iso + 'T12:00:00' : iso);
+        return isNaN(d) ? iso : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+      },
+      toast(msg, type) {
+        const id = ++this.toastSeq;
+        this.toasts.push({ id, msg, type: type || 'success' });
+        if (type !== 'error') setTimeout(() => this.dismissToast(id), 3500);
+      },
+      dismissToast(id) { this.toasts = this.toasts.filter(t => t.id !== id); },
+
+      /* ---------- property and data ---------- */
+      async loadBootstrap() {
+        try {
+          const b = await gas('getBootstrap');
+          this.bootstrap = b;
+          this.bootLoading = false;
+          if (!b.properties.length) return;
+          if (b.properties.length === 1) { this.selectProperty(b.properties[0]); return; }
+          google.script.url.getLocation(loc => {
+            const wanted = loc && loc.parameter && loc.parameter.property;
+            this.selectProperty(b.properties.filter(p => p.id === wanted)[0] || b.properties[0]);
+          });
+        } catch (err) { this.bootLoading = false; this.toast('Could not load properties: ' + err.message, 'error'); }
+      },
+      onPropertyChange(id, select) {
+        if (this.unsaved && !confirm('Some changes are not saved yet and will be lost. Switch anyway?')) { select.value = this.activeProperty.id; return; }
+        const p = this.bootstrap.properties.filter(x => x.id === id)[0];
+        if (p) this.selectProperty(p);
+      },
+      selectProperty(p) {
+        this.activeProperty = p;
+        this.loaded = false; this.view = 'list'; this.filter = 'on'; this.search = ''; this.ups = []; this.previewRun++;
+        this.links = { data: null, error: '', show: 'suggested', search: '', picks: {}, saving: false };
+        this.old = { link: '', preview: null, error: '', busy: false };
+        this.loadData(true);
+      },
+      go(view) { this.view = view; this.active = null; if (view === 'list') this.place(); if (view === 'links' && !this.links.data) this.loadLinks(); },
+      async loadData(force) {
+        if (this.unsaved && !force && !confirm('Some changes are not saved yet. Refreshing now loses them. Refresh anyway?')) return;
+        const p = this.activeProperty;
+        this.loading = true; this.loadError = '';
+        try {
+          const d = await gas('getWineListData', p.id);
+          if (p !== this.activeProperty) return; // another property was picked meanwhile
+          this.wines = d.wines; this.sections = d.sections; this.sectionsSaved = d.sectionsSaved;
+          this.uploads = d.uploads; this.session = d.session; this.settings = d.settings;
+          this.pending = {}; this.syncStatus = {}; this.syncErrors = {}; this.picked = {}; this.active = null;
+          this.resetOutline();
+          this.links.data = null; this.links.picks = {};
+          if (!this.loaded && !d.wines.some(onList)) this.filter = d.wines.some(w => w.status === 'New') ? 'new' : 'all';
+          this.loaded = true;
+          this.place();
+        } catch (err) { this.loadError = err.message; }
+        this.loading = false;
+      },
+
+      /* ---------- the list ---------- */
+      /** Work out which wines are shown and where. Not reactive on purpose: a wine being edited must not jump away. */
+      place() {
+        const f = FILTERS.filter(x => x.key === this.filter)[0], q = this.search.trim().toLowerCase();
+        const shown = Object.values(this.current).filter(w => f.test(w, this.uploaded) &&
+          (!q || [w.name, w.item, w.vintage, w.bin, w.vendor, w.storage, w.notes].join(' ').toLowerCase().indexOf(q) !== -1));
+        const byName = (a, b) => (a.name || a.item).localeCompare(b.name || b.item, undefined, { numeric: true }) || a.vintage.localeCompare(b.vintage);
+        const byPrice = (a, b) => (a.price == null) - (b.price == null) || a.price - b.price || byName(a, b);
+        shown.sort(this.arrange === 'price' ? byPrice : byName);
+        this.active = null; this.limit = FIRST_ROWS; this.picked = {};
+        if (this.arrange === 'flat') { this.placed = [{ id: 'all', items: shown.map(w => w.item) }]; return; }
+        const by = {};
+        shown.forEach(w => { (by[w.section] = by[w.section] || []).push(w.item); });
+        this.placed = [{ id: '', head: 'No section', items: by[''] || [] }]
+          .concat(this.sections.map(s => ({ id: s.id, head: this.paths[s.id] + (s.hidden ? ' (hidden)' : ''), items: by[s.id] || [] })))
+          .filter(g => g.items.length);
+      },
+      openRow(item, e) {
+        const cell = e.target.closest('td');
+        if (this.active === item) return;
+        this.focusField(item, (cell && cell.dataset.f) || 'name');
+      },
+      focusField(item, field) {
+        this.active = item;
+        this.$nextTick(() => {
+          const row = Array.from(document.querySelectorAll('tr.wine-row')).filter(r => r.dataset.item === item)[0];
+          const el = row && row.querySelector('td[data-f="' + field + '"] input, td[data-f="' + field + '"] select');
+          if (el) { el.focus(); if (el.select) el.select(); }
+        });
+      },
+      rowKey(item, e) {
+        if (this.active !== item || e.target.type === 'checkbox') return;
+        if (e.key === 'Escape') { e.target.blur(); this.active = null; }
+        if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') {
+          e.preventDefault();
+          e.target.blur(); // saves the field
+          const list = this.rows.filter(r => r.w).map(r => r.w.item);
+          const next = list[list.indexOf(item) + (e.shiftKey ? -1 : 1)];
+          if (next) this.focusField(next, e.target.closest('td').dataset.f); else this.active = null;
+        }
+      },
+      edit(item, field, value, input) {
+        const w = this.wines.filter(x => x.item === item)[0];
+        if (field === 'price' || field === 'par') {
+          const s = String(value == null ? '' : value).replace(/[$,\s]/g, '');
+          if (s && !(Number(s) >= 0)) {
+            this.toast('"' + value + '" is not a number.', 'error');
+            if (input) input.value = this.current[item][field] == null ? '' : this.current[item][field];
+            return;
+          }
+          value = s ? Number(s) : null;
+        } else value = String(value).trim();
+        const p = Object.assign({}, this.pending[item]);
+        // While a save is running, w still has the old value: keep the edit so it is sent next.
+        if (value === w[field] && this.syncStatus[item] !== 'syncing') delete p[field]; else p[field] = value;
+        delete this.syncErrors[item];
+        if (Object.keys(p).length) { this.pending[item] = p; if (this.syncStatus[item] !== 'syncing') this.syncStatus[item] = 'pending'; }
+        else { delete this.pending[item]; delete this.syncStatus[item]; }
+      },
+      pickAll(on) { const p = {}; if (on) this.shownItems.forEach(i => { p[i] = true; }); this.picked = p; },
+      bulkEdit(field, e) {
+        const value = e.target.value;
+        e.target.value = '';
+        if (value) this.pickedItems.forEach(i => this.edit(i, field, value));
+      },
+      bulkToastPrice() {
+        const list = this.pickedItems.filter(i => this.current[i].toastPrice != null);
+        list.forEach(i => this.edit(i, 'price', this.current[i].toastPrice));
+        const without = this.pickedItems.length - list.length;
+        if (without) this.toast(plural(without, 'wine') + ' without a Toast price left as is.');
+      },
+      async deletePicked() {
+        const items = this.pickedItems;
+        if (!confirm('Delete ' + plural(items.length, 'wine') + ' for good? To only take them off the list, set the status to Off list.')) return;
+        try {
+          const r = await gas('deleteWines', this.activeProperty.id, items);
+          const gone = {}; items.forEach(i => { gone[i] = true; delete this.pending[i]; delete this.syncStatus[i]; delete this.syncErrors[i]; });
+          this.wines = this.wines.filter(w => !gone[w.item]); this.picked = {}; this.active = null;
+          this.toast(plural(r.deleted, 'wine') + ' deleted.');
+        } catch (err) { this.toast(err.message, 'error'); }
+      },
+      async addWine() {
+        if (this.adding || !this.newItem.trim()) return;
+        this.adding = true;
+        try {
+          const w = await gas('addWine', this.activeProperty.id, this.newItem);
+          this.wines.push(w); this.newItem = '';
+          if (this.filter !== 'new' && this.filter !== 'all') this.filter = 'new';
+          this.search = '';
+          this.$nextTick(() => { this.place(); this.focusField(w.item, 'name'); });
+        } catch (err) { this.toast(err.message, 'error'); }
+        this.adding = false;
+      },
+      async addVintage(item) {
+        if (this.adding) return;
+        this.adding = true;
+        try {
+          const w = await gas('addVintage', this.activeProperty.id, item);
+          this.wines.push(w);
+          this.$nextTick(() => { this.place(); this.focusField(w.item, 'vintage'); });
+        } catch (err) { this.toast(err.message, 'error'); }
+        this.adding = false;
+      },
+      async confirmCost(wine) {
+        try { this.merge(await gas('confirmCost', this.activeProperty.id, wine.item, wine.cost)); }
+        catch (err) { this.toast(err.message, 'error'); }
+      },
+      /** Put what the server returned, one object per wine, into the list. */
+      merge(res) {
+        const by = {}; res.forEach(r => { by[r.item] = r; });
+        this.wines.forEach(w => { if (by[w.item]) Object.assign(w, by[w.item]); });
+      },
+      /** Save queued edits. Automatic saves skip wines that already failed; "Save now" tries them again. */
+      async syncPending(manual) {
+        if (this.syncing) return;
+        const list = Object.keys(this.pending).filter(i => manual || this.syncStatus[i] !== 'error')
+          .map(i => ({ item: i, fields: Object.assign({}, this.pending[i]) }));
+        if (!list.length) return;
+        this.syncing = true;
+        list.forEach(e => { this.syncStatus[e.item] = 'syncing'; });
+        const failed = (item, error) => { this.syncStatus[item] = 'error'; this.syncErrors[item] = error; };
+        try {
+          const res = await gas('saveWines', this.activeProperty.id, list);
+          res.results.forEach((r, i) => {
+            const e = list[i], p = this.pending[e.item] || {};
+            if (!r.ok) { failed(e.item, r.error); return; }
+            Object.assign(this.wines.filter(w => w.item === e.item)[0] || {}, e.fields, { editedBy: r.by, editedAt: r.at, costIssue: r.costIssue });
+            Object.keys(e.fields).forEach(f => { if (p[f] === e.fields[f]) delete p[f]; });
+            if (Object.keys(p).length) { this.syncStatus[e.item] = 'pending'; return; } // edited again meanwhile
+            delete this.pending[e.item];
+            this.syncStatus[e.item] = 'synced';
+            setTimeout(() => { if (this.syncStatus[e.item] === 'synced') delete this.syncStatus[e.item]; }, 2500);
+          });
+        } catch (err) { list.forEach(e => failed(e.item, err.message)); }
+        this.syncing = false;
+        const errors = list.filter(e => this.syncStatus[e.item] === 'error');
+        if (errors.length) this.toast(plural(errors.length, 'wine') + ' could not be saved: ' + this.syncErrors[errors[0].item], 'error');
+      },
+
+      /* ---------- sections ---------- */
+      outlineText() { return JSON.stringify(this.outline.map(s => [s.id, s.level, s.title.trim(), s.subtext.trim(), s.newPage, s.hidden])); },
+      resetOutline() {
+        this.outline = this.sections.map(s => Object.assign({ key: ++this.keySeq }, s));
+        this.outlineSaved = this.outlineText(); this.sectionsError = '';
+      },
+      /** The row after the last section inside section i. */
+      blockEnd(i) { let e = i + 1; while (e < this.outline.length && this.outline[e].level > this.outline[i].level) e++; return e; },
+      moveSection(i, dir) {
+        const end = this.blockEnd(i), level = this.outline[i].level;
+        let to;
+        if (dir < 0) { to = i - 1; while (to > 0 && this.outline[to].level > level) to--; }
+        else to = (this.outline[end].level < level ? end + 1 : this.blockEnd(end)) - (end - i);
+        const block = this.outline.splice(i, end - i);
+        this.outline.splice(to, 0, ...block);
+      },
+      addSection(at, level) {
+        const s = { key: ++this.keySeq, id: '', level: level, title: '', subtext: '', newPage: false, hidden: false };
+        this.outline.splice(at, 0, s);
+        this.$nextTick(() => { const el = document.querySelector('[data-key="' + s.key + '"]'); if (el) el.focus(); });
+      },
+      removeSection(i) {
+        const s = this.outline[i], n = Object.values(this.current).filter(w => s.id && w.section === s.id).length;
+        if (n && !confirm('Delete "' + s.title + '"? ' + plural(n, 'wine') + ' will have no section. (Sections inside it stay.)')) return;
+        this.outline.splice(i, 1);
+      },
+      async saveSections() {
+        this.sectionsError = ''; this.savingSections = true;
+        try {
+          if (this.pendingCount) await this.syncPending(true);
+          const r = await gas('saveSections', this.activeProperty.id, this.outline.map(({ key, ...s }) => s), this.sectionsSaved);
+          this.sections = r.sections; this.sectionsSaved = r.sectionsSaved;
+          const known = {}; r.sections.forEach(s => { known[s.id] = true; });
+          this.wines.forEach(w => { if (!known[w.section]) w.section = ''; });
+          this.resetOutline();
+          this.toast('Sections saved.');
+        } catch (err) { this.sectionsError = err.message; }
+        this.savingSections = false;
+      },
+
+      /* ---------- Toast links ---------- */
+      async loadLinks() {
+        const p = this.activeProperty;
+        this.links.error = '';
+        try { const d = await gas('getToastSuggestions', p.id); if (p === this.activeProperty) this.links.data = d; }
+        catch (err) { this.links.error = err.message; }
+      },
+      pickLink(item, name) { if (name) this.links.picks[item] = name; else delete this.links.picks[item]; },
+      pickClear() { this.clearMatches.forEach(w => { if (!this.links.picks[w.item]) this.pickLink(w.item, this.links.data.suggestions[w.item][0].name); }); },
+      /** The button typed by hand, when it is not one of the suggestions. */
+      otherPick(item) {
+        const name = this.links.picks[item] || '';
+        return (this.links.data.suggestions[item] || []).some(s => s.name === name) ? '' : name;
+      },
+      pickOther(item, input) {
+        const q = input.value.trim(), name = this.toastNames.filter(n => n.toLowerCase() === q.toLowerCase())[0];
+        if (q && !name) { this.toast('Toast has no live button named "' + q + '". Pick one from the list.', 'error'); input.value = this.otherPick(item); return; }
+        this.pickLink(item, name || '');
+      },
+      saveLinks() { return this.sendLinks(this.pickedLinks.map(item => ({ item: item, button: this.links.picks[item] }))); },
+      unlink(item) { return this.sendLinks([{ item: item, button: '' }]); },
+      async sendLinks(list) {
+        this.links.saving = true; this.links.error = '';
+        try {
+          this.merge(await gas('saveToastLinks', this.activeProperty.id, list));
+          list.forEach(l => { delete this.links.picks[l.item]; });
+          this.toast(list[0].button ? plural(list.length, 'wine') + ' linked to Toast.' : 'Link removed.');
+          await this.loadLinks();
+        } catch (err) { this.links.error = err.message; }
+        this.links.saving = false;
+      },
+
+      /* ---------- upload ---------- */
+      async onFiles(files) {
+        const list = Array.from(files); // the input is emptied right after this call
+        for (const f of list) {
+          this.ups.push({ id: ++this.upSeq, name: f.name, text: null, preview: null, error: '' });
+          const u = this.ups[this.ups.length - 1];
+          u.text = await readText(f);
+        }
+        this.previewUploads();
+      },
+      removeUpload(u) { this.ups = this.ups.filter(x => x.id !== u.id); this.previewUploads(); },
+      /** Preview every chosen file together, since each one builds on the ones saved before it. */
+      async previewUploads() {
+        const list = this.ups.slice(), run = ++this.previewRun;
+        if (!list.length) return;
+        list.forEach(u => { u.preview = null; u.error = ''; });
+        try {
+          const res = await gas('previewUploads', this.activeProperty.id, list.map(u => u.text));
+          if (run !== this.previewRun) return; // files were added or removed meanwhile
+          res.forEach((r, i) => { if (r.error) list[i].error = r.error; else list[i].preview = r; });
+        } catch (err) { if (run === this.previewRun) list.forEach(u => { u.error = err.message; }); }
+      },
+      uploadSummary(p) {
+        if (p.kind === 'toast') return plural(p.updated, 'wine') + ' matched to a Toast price, out of ' + p.wines + '.';
+        return plural(p.rows, 'wine') + ' in the file: ' + p.updated + ' already here, ' + p.added.length + ' new.' + (p.older ? ' ' + p.older + ' skipped: a later purchase is on file.' : '');
+      },
+      uploadDetails(p) {
+        return [
+          { label: plural(p.costs.length, 'cost') + ' to check: maybe a case and bottle mix-up', names: p.costs },
+          { label: plural(p.added.length, 'new wine') + ' to set up', names: p.added, info: true },
+          { label: plural(p.missing.length, 'wine') + (p.kind === 'toast' ? ' on the list without a Toast button' : ' on the list but not in this file'), names: p.missing },
+          { label: plural(p.unmatched.length, 'BTL button') + ' in Toast matching no wine here', names: p.unmatched },
+          { label: plural(p.otherUnit.length, 'wine') + ' bought in another unit than counted: cost not changed', names: p.otherUnit },
+          { label: plural(p.warnings.length, 'thing') + ' to check in the file', names: p.warnings }
+        ].filter(d => d.names.length);
+      },
+      async commitUploads() {
+        this.savingUploads = true;
+        if (this.pendingCount) await this.syncPending(true);
+        if (this.pendingCount) { this.savingUploads = false; this.toast('Some edits in the wine list could not be saved. Fix them first.', 'error'); return; }
+        const done = [];
+        for (const u of this.readyUploads.slice().sort((a, b) => REPORT_ORDER.indexOf(a.preview.kind) - REPORT_ORDER.indexOf(b.preview.kind))) {
+          try {
+            const r = await gas('commitUpload', this.activeProperty.id, u.text, u.name);
+            done.push(r); this.ups = this.ups.filter(x => x.id !== u.id);
+          } catch (err) { u.error = err.message; }
+        }
+        this.savingUploads = false;
+        if (!done.length) return;
+        const added = done.reduce((n, r) => n + r.added, 0);
+        this.toast('Saved: ' + done.map(r => r.label.toLowerCase()).join(', ') + '.' + (added ? ' ' + plural(added, 'new wine') + ' to set up.' : ''));
+        await this.reloadKeepingSections();
+        if (!this.ups.length) { if (added) this.filter = 'new'; this.go('list'); }
+      },
+      /** Reload after an upload without losing an outline that is being edited. */
+      async reloadKeepingSections() {
+        const draft = this.sectionsDirty ? this.outline : null, version = this.sectionsSaved;
+        await this.loadData(true);
+        if (draft) { this.outline = draft; this.sectionsSaved = version; }
+      },
+      async previewOld() {
+        this.old.busy = true; this.old.error = '';
+        try { this.old.preview = await gas('previewOldWorkbook', this.activeProperty.id, this.old.link); } catch (err) { this.old.error = err.message; }
+        this.old.busy = false;
+      },
+      async commitOld() {
+        const p = this.old.preview;
+        if ((p.replacesWines || p.replacesSections) && !confirm('Replace every wine and section of ' + this.activeProperty.name + '?')) return;
+        this.old.busy = true; this.old.error = '';
+        try {
+          const r = await gas('commitOldWorkbook', this.activeProperty.id, this.old.link);
+          this.old = { link: '', preview: null, error: '', busy: false };
+          this.toast('Copied ' + plural(r.wines, 'wine') + ' and ' + plural(r.sections, 'section') + '.');
+          await this.loadData(true);
+          this.filter = 'on'; this.go('list');
+        } catch (err) { this.old.error = err.message; this.old.busy = false; }
+      },
+
+      /* ---------- settings ---------- */
+      openSettings() {
+        this.settingsDraft = { propertyAdmins: this.settings.propertyAdmins.slice(), propertyUsers: this.settings.propertyUsers.slice() };
+        this.settingsError = ''; this.newAdmin = ''; this.newUser = '';
+        this.globalDraft = null; this.globalError = ''; this.newGlobal = '';
+        if (this.bootstrap.isGlobalAdmin) gas('getGlobalAdmins').then(l => { this.globalDraft = l.slice(); }).catch(err => { this.globalError = err.message; });
+        this.$nextTick(() => { if (this.$refs.firstSettingsInput) this.$refs.firstSettingsInput.focus(); });
+      },
+      closeSettings() { this.settingsDraft = null; },
+      addEmail(list, field) {
+        const e = this[field].trim();
+        if (!e) return;
+        if (!EMAIL.test(e)) { this.settingsError = 'Enter a valid email address.'; return; }
+        if (!this.settingsDraft[list].some(x => x.toLowerCase() === e.toLowerCase())) this.settingsDraft[list].push(e);
+        this[field] = ''; this.settingsError = '';
+      },
+      async saveSettingsDraft() {
+        this.settingsError = '';
+        try {
+          this.settings = await gas('saveSettings', this.activeProperty.id, this.settingsDraft);
+          this.settingsDraft = null; this.toast('Settings saved.');
+        } catch (err) { this.settingsError = err.message; }
+      },
+      addGlobalAdmin() {
+        const e = this.newGlobal.trim();
+        if (!e) return;
+        if (!EMAIL.test(e)) { this.globalError = 'Enter a valid email address.'; return; }
+        if (!this.globalDraft.some(x => x.toLowerCase() === e.toLowerCase())) this.globalDraft.push(e);
+        this.newGlobal = ''; this.globalError = '';
+      },
+      removeGlobalAdmin(e) {
+        if (this.globalDraft.length <= 1) { this.globalError = 'At least one global admin is required.'; return; }
+        if (this.session.email && e.toLowerCase() === this.session.email.toLowerCase() && !confirm('This removes your own global admin access. Continue?')) return;
+        this.globalDraft = this.globalDraft.filter(x => x !== e);
+      },
+      async saveGlobalAdmins() {
+        this.globalError = '';
+        try { this.globalDraft = (await gas('saveGlobalAdmins', this.globalDraft)).slice(); this.toast('Global admins saved.'); }
+        catch (err) { this.globalError = err.message; }
+      }
+    }
+  }).directive('typed', {
+    // Like :value, but a redraw (such as a save finishing) never replaces what is being typed.
+    mounted(el, b) { el.value = b.value == null ? '' : b.value; },
+    updated(el, b) { if (document.activeElement !== el) el.value = b.value == null ? '' : b.value; }
+  }).mount('#app');
+</script>
+</body>
+</html>
