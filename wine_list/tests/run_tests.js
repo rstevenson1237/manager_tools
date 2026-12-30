@@ -1,0 +1,212 @@
+/*
+ * Tests for the Wine List backend (every .gs file) against the in-memory Apps
+ * Script stand-in from pnl_tracker/tests/gas_mock.js. Run with:
+ *   node wine_list/tests/run_tests.js
+ * All data is made up (sample.js). Dev-only: not part of the Apps Script deploy.
+ */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const mock = require('../../pnl_tracker/tests/gas_mock');
+const sample = require('./sample');
+
+const ROOT = path.join(__dirname, '..');
+const ADMIN = 'robert.stevenson@atlasrestaurantgroup.com';
+let passed = 0;
+function test(name, fn) {
+  try { fn(); passed++; console.log('  ok  ' + name); }
+  catch (e) { console.log('  FAIL ' + name + '\n       ' + String(e.stack || e.message).split('\n').slice(0, 6).join('\n       ')); process.exitCode = 1; }
+}
+const same = (a, b, msg) => assert.strictEqual(JSON.stringify(a), JSON.stringify(b), msg);
+
+/** A fresh backend with "Sample Grill" (gm@ admin, somm@ user) and "Harbor House" (other@ admin). */
+function app() {
+  const ctx = vm.createContext({ console, Math, JSON, Date });
+  mock.installGasMock(ctx, { user: ADMIN });
+  ['WineRules.gs', 'Code.gs', 'Import.gs'].forEach(f => vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx, { filename: f }));
+  ctx.id = ctx.addProperty('Sample Grill').id;
+  ctx.otherId = ctx.addProperty('Harbor House').id;
+  ctx.saveSettings(ctx.id, { propertyAdmins: ['gm@example.com'], propertyUsers: ['somm@example.com'] });
+  ctx.saveSettings(ctx.otherId, { propertyAdmins: ['other@example.com'], propertyUsers: [] });
+  ctx.data = () => ctx.getWineListData(ctx.id);
+  ctx.wine = item => ctx.data().wines.filter(w => w.item === item)[0];
+  ctx.sections = list => ctx.saveSections(ctx.id, list, ctx.data().sectionsSaved).sections;
+  return ctx;
+}
+const S = (level, title, more) => Object.assign({ id: '', level, title, subtext: '', newPage: false, hidden: false }, more);
+const BEAUJ = 'RED Test Beaujolais 2022', CHABLIS = 'WHITE Sample Chablis 2021';
+
+console.log('Wine List: uploads');
+
+test('inventory adds each wine once, as New, and leaves other items out', () => {
+  const a = app();
+  const pv = a.previewUpload(a.id, sample.inventoryCsv());
+  same([pv.kind, pv.rows, pv.updated, pv.added.length], ['inventory', 6, 0, 6]);
+  assert.strictEqual(a.data().wines.length, 0, 'the preview writes nothing');
+  a.commitUpload(a.id, sample.inventoryCsv(), 'dec.csv');
+  const w = a.wine('RED Exemple Pauillac 2015');
+  same([w.status, w.name, w.cost, w.count, w.uom, w.cat2], ['New', '', 1105.25, 2, 'BTL (750 ML)', 'Red']);
+  same([a.data().uploads[0].last.file, a.data().uploads[0].last.by, a.data().uploads[1].last], ['dec.csv', ADMIN, null]);
+});
+
+test('the next inventory replaces every count and keeps what was typed', () => {
+  const a = app();
+  a.commitUpload(a.id, sample.inventoryCsv(), 'a.csv');
+  a.saveWines(a.id, [{ item: BEAUJ, fields: { name: 'Morgon', price: 48, status: 'On list' } }, { item: CHABLIS, fields: { status: 'On list' } }]);
+  const next = sample.inventoryCsv(sample.INV.filter(r => r[0] !== CHABLIS).map(r => r[0] === BEAUJ ? [r[0], r[1], 15, 6, r[4], r[5], r[6]] : r));
+  same(a.previewUpload(a.id, next).missing, [CHABLIS]);
+  a.commitUpload(a.id, next, 'b.csv');
+  const w = a.wine(BEAUJ);
+  same([w.name, w.price, w.status, w.cost, w.count], ['Morgon', 48, 'On list', 15, 6]);
+  assert.strictEqual(a.wine(CHABLIS).count, null, 'not in the file: no count, rather than zero');
+});
+
+test('purchases: the latest purchase counts, and a case price does not become the cost', () => {
+  const a = app();
+  a.commitUpload(a.id, sample.inventoryCsv(), 'inv.csv');
+  same([a.previewUpload(a.id, sample.purchasesCsv()).otherUnit, a.previewUpload(a.id, sample.purchasesCsv()).added], [[CHABLIS], ['WHITE Muster Riesling 2023']]);
+  a.commitUpload(a.id, sample.purchasesCsv(), 'buy.csv');
+  const b = a.wine(BEAUJ), c = a.wine(CHABLIS);
+  same([b.vendor, b.lastPurchase, b.cost, b.count], ['Example Wine Co', '2026-12-09', 16.5, 18]);
+  same([c.vendor, c.lastPurchase, c.cost, c.uom], ['Example Wine Co', '2026-12-02', 24, 'BTL (750 ML)']);
+  const old = sample.purchasesCsv([[BEAUJ, 'Wine', 'Long Ago', '1/2/2025', 'BTL (750 ML)', 9]]);
+  assert.strictEqual(a.previewUpload(a.id, old).older, 1);
+  a.commitUpload(a.id, old, 'old.csv');
+  same([a.wine(BEAUJ).vendor, a.wine(BEAUJ).cost], ['Example Wine Co', 16.5]);
+});
+
+test('Toast: live BTL buttons set the Toast price, never the menu price', () => {
+  const a = app();
+  a.commitUpload(a.id, sample.inventoryCsv(), 'inv.csv');
+  a.saveWines(a.id, [{ item: BEAUJ, fields: { price: 50 } }]);
+  const pv = a.previewUpload(a.id, sample.toastCsv());
+  same([pv.kind, pv.rows, pv.updated, pv.unmatched, pv.warnings.length], ['toast', 5, 4, ['Unknown Wine'], 1]);
+  a.commitUpload(a.id, sample.toastCsv(), 'toast.csv');
+  same([a.wine(BEAUJ).toastPrice, a.wine(BEAUJ).price, a.wine('RED Muestra Rioja 2017').toastPrice, a.wine(CHABLIS).toastPrice], [48, 50, 62, null]);
+  a.commitUpload(a.id, sample.toastCsv([['BTL ' + CHABLIS, 80, '']]), 'toast2.csv');
+  same([a.wine(BEAUJ).toastPrice, a.wine(CHABLIS).toastPrice], [null, 80], 'a button that is gone loses its price');
+});
+
+test('a file that is none of the three is refused', () => {
+  const a = app();
+  assert.throws(() => a.previewUpload(a.id, 'Report,Date\nP&L,Oct\n'), /not one of the three reports/);
+  assert.throws(() => a.previewUpload(a.id, ''), /not one of the three reports/);
+  assert.throws(() => a.previewUpload(a.id, sample.inventoryCsv(sample.INV.slice(-1))), /has no wine/);
+});
+
+console.log('Wine List: editing');
+
+test('edits change only the fields given; a bad one does not stop the others', () => {
+  const a = app();
+  a.commitUpload(a.id, sample.inventoryCsv(), 'inv.csv');
+  a.saveWines(a.id, [{ item: BEAUJ, fields: { bin: '012', vintage: '2022' } }]);
+  a.__setUser('somm@example.com');
+  const r = a.saveWines(a.id, [{ item: BEAUJ, fields: { price: '1,250.50' } }, { item: CHABLIS, fields: { price: -1 } }, { item: 'Gone', fields: { bin: 'x' } },
+    { item: CHABLIS, fields: { cost: 1 } }, { item: CHABLIS, fields: { status: 'Maybe' } }, { item: CHABLIS, fields: { section: 'nope' } }, { item: CHABLIS, fields: { par: 'six' } }]).results;
+  same(r.map(x => x.ok), [true, false, false, false, false, false, false]);
+  const w = a.wine(BEAUJ);
+  same([w.bin, w.price, w.editedBy], ['012', 1250.5, 'somm@example.com']);
+  a.saveWines(a.id, [{ item: BEAUJ, fields: { price: null } }]);
+  assert.strictEqual(a.wine(BEAUJ).price, null);
+});
+
+test('a wine added by hand is found by the next upload', () => {
+  const a = app();
+  assert.strictEqual(a.addWine(a.id, '  ' + BEAUJ + ' ').status, 'New');
+  assert.throws(() => a.addWine(a.id, BEAUJ.toLowerCase()), /already in the list/);
+  assert.strictEqual(a.previewUpload(a.id, sample.inventoryCsv()).updated, 1);
+});
+
+test('sections keep their wines when renamed and moved; a deleted one lets them go', () => {
+  const a = app();
+  a.commitUpload(a.id, sample.inventoryCsv(), 'inv.csv');
+  const [red, france, white] = a.sections([S(1, 'Red', { newPage: true }), S(2, 'France'), S(1, 'White')]);
+  a.saveWines(a.id, [{ item: BEAUJ, fields: { section: france.id } }, { item: CHABLIS, fields: { section: white.id } }]);
+  a.sections([white, red, Object.assign({}, france, { title: 'French Reds' })]);
+  same(a.data().sections.map(s => [s.id, s.title, s.newPage]), [[white.id, 'White', false], [red.id, 'Red', true], [france.id, 'French Reds', false]]);
+  same([a.wine(BEAUJ).section, a.wine(CHABLIS).section], [france.id, white.id]);
+  a.sections([red, france]);
+  same([a.wine(BEAUJ).section, a.wine(CHABLIS).section], [france.id, '']);
+  assert.throws(() => a.sections([S(1, ' ')]), /no title/);
+  assert.throws(() => a.sections([S(7, 'Odd')]), /no heading level/);
+});
+
+test('sections changed by someone else are not overwritten', () => {
+  const a = app();
+  a.saveSections(a.id, [S(1, 'Red')], '');
+  assert.throws(() => a.saveSections(a.id, [S(1, 'White')], ''), /Someone else changed the sections/);
+  same(a.data().sections.map(s => s.title), ['Red']);
+});
+
+test('deleting leaves no stray rows behind', () => {
+  const a = app();
+  a.commitUpload(a.id, sample.inventoryCsv(), 'inv.csv');
+  assert.strictEqual(a.deleteWines(a.id, [BEAUJ, CHABLIS, 'Gone']).deleted, 2);
+  same([a.data().wines.length, a.getSpreadsheetForProperty_(a.id).getSheetByName('Wine List').getLastRow()], [4, 5]);
+});
+
+console.log('Wine List: the old spreadsheet');
+
+function withOld(a) {
+  const old = a.SpreadsheetApp.create();
+  [['List', sample.OLD_LIST], ['Sections', sample.OLD_SECTIONS]].forEach(([name, v]) => old.insertSheet(name).getRange(1, 1, v.length, v[0].length).setValues(v));
+  return 'https://docs.google.com/spreadsheets/d/' + old.getId() + '/edit#gid=0';
+}
+
+test('wines, sections and statuses come over, by title when a code is stale', () => {
+  const a = app(), link = withOld(a);
+  const pv = a.previewOldWorkbook(a.id, link);
+  same([pv.wines, pv.sections, pv.onList, pv.offList, pv.isNew, pv.replacesWines], [6, 7, 4, 1, 1, 0]);
+  same(pv.warnings.map(w => /Odd|Portugal|twice|NewPrice/.exec(w)[0]), ['Odd', 'Portugal', 'twice', 'NewPrice']);
+  a.commitOldWorkbook(a.id, link);
+  const d = a.data(), title = item => (d.sections.filter(s => s.id === a.wine(item).section)[0] || {}).title;
+  same(['SPARK Maison Exemple Brut', 'RED Exemple Pauillac 2015', BEAUJ, 'RED Muestra Rioja 2017'].map(title), ['Champagne', 'Bordeaux', 'Beaujolais', null]);
+  same(d.sections.map(s => [s.level, s.newPage, s.hidden]).slice(0, 3).concat([[d.sections[6].title, d.sections[6].hidden]]), [[1, true, false], [3, false, false], [1, true, false], ['Spain', true]]);
+  const w = a.wine('SPARK Maison Exemple Brut'), off = a.wine('RED Old Stock 2009');
+  same([w.name, w.vintage, w.bin, w.price, w.par, w.storage, w.lastPurchase, w.status], ['Maison Exemple, Brut', 'NV', '012', 125, 6, 'Cellar A', '2026-11-05', 'On list']);
+  same([off.status, off.notes, a.wine(CHABLIS).status, a.wine('RED Exemple Pauillac 2015').vendor], ['Off list', '86 until spring', 'New', '']);
+});
+
+test('only a global admin can name a spreadsheet to read', () => {
+  const a = app(), link = withOld(a);
+  a.__setUser('gm@example.com');
+  assert.throws(() => a.previewOldWorkbook(a.id, link), /Global administrator/);
+  assert.throws(() => a.commitOldWorkbook(a.id, link), /Global administrator/);
+});
+
+console.log('Wine List: access');
+
+test('users edit wines; only admins upload, delete, and change sections and settings', () => {
+  const a = app();
+  a.commitUpload(a.id, sample.inventoryCsv(), 'inv.csv');
+  const adminOnly = [() => a.previewUpload(a.id, sample.inventoryCsv()), () => a.commitUpload(a.id, sample.inventoryCsv(), 'x'), () => a.deleteWines(a.id, [BEAUJ]),
+    () => a.saveSections(a.id, [], ''), () => a.getSettings(a.id), () => a.saveSettings(a.id, {}), () => a.getGlobalAdmins()];
+  a.__setUser('somm@example.com');
+  same([a.getBootstrap().properties, a.data().session.isAdmin], [[{ id: a.id, name: 'Sample Grill', role: 'user' }], false]);
+  assert.ok(a.saveWines(a.id, [{ item: BEAUJ, fields: { bin: '7' } }]).results[0].ok);
+  adminOnly.forEach(f => assert.throws(f, /administrator access required/i));
+  ['other@example.com', 'stranger@example.com', ''].forEach(user => {
+    a.__setUser(user);
+    [a.data, () => a.saveWines(a.id, []), () => a.addWine(a.id, 'X')].concat(adminOnly.slice(0, 6)).forEach(f => assert.throws(f, /do not have access|Access denied/));
+  });
+});
+
+test('the access code is the inventory audit\'s, unchanged', () => {
+  const block = dir => {
+    const s = fs.readFileSync(path.join(ROOT, '..', dir, 'Code.gs'), 'utf8');
+    return s.slice(s.indexOf('ADMIN / AUTH */'), s.indexOf('return list;\n}', s.indexOf('function saveGlobalAdmins(')));
+  };
+  assert.ok(block('wine_list').length > 2000);
+  assert.strictEqual(block('wine_list'), block('inventory_audit'));
+});
+
+test('adopting a workbook leaves its own sheets alone', () => {
+  const a = app();
+  const ss = a.SpreadsheetApp.create();
+  ss.getSheetByName('Sheet1').getRange(1, 1).setValue('mine');
+  a.addExistingProperty('Adopted', ss.getId());
+  same(ss.getSheets().map(s => s.getName()), ['Sheet1', 'Wine List', 'List Sections', '_Config']);
+});
+
+console.log('\n' + passed + ' passed');
