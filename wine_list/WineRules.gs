@@ -17,7 +17,8 @@
  *               for the unit the wine is counted in: a case price is not a
  *               bottle cost.
  *   toast       Toast menu item export. Every Toast price is replaced, from
- *               live buttons named "BTL " + the item name.
+ *               the live button named "BTL " + the item name or, without one,
+ *               the button named exactly as the item. "GL " buttons are glasses.
  *   Inventory and purchases add wines they see for the first time, as New.
  ******************************************************************************/
 
@@ -81,7 +82,7 @@ function wlNumber_(v) {
 }
 /** A checkbox, or what people type for one. */
 function wlFlag_(v) { return v === true || /^(true|yes|y|x|1)$/i.test(wlText_(v)); }
-/** '12/5/2026 12:00:00 AM', '2026-12-05' or a Date → '2026-12-05'; '' when unreadable. */
+/** '12/5/2026 12:00:00 AM', '12/05/26', '2026-12-05' or a Date → '2026-12-05'; '' when unreadable. */
 function wlDate_(v) {
   const p = function (n) { return ('0' + n).slice(-2); };
   if (Object.prototype.toString.call(v) === '[object Date]') {
@@ -89,8 +90,8 @@ function wlDate_(v) {
   }
   const s = wlText_(v);
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-  return m ? m[3] + '-' + p(m[1]) + '-' + p(m[2]) : '';
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})(?!\d)/);
+  return m ? (m[3].length === 2 ? '20' : '') + m[3] + '-' + p(m[1]) + '-' + p(m[2]) : '';
 }
 
 /** A cell as its column's type. */
@@ -214,47 +215,43 @@ function parseInventory_(cells) {
   return { rows: rows, warnings: warnings };
 }
 
-/** The latest purchase of each wine in the file. */
+/** The latest purchase of each wine in the file. Charges coded to wine ("Split Case Fee", unit Each) are left out. */
 function parsePurchases_(cells) {
-  const latest = {};
+  const latest = {}, charges = {};
+  const category = function (v) { return wlKey_(v) === 'none' ? '' : v; };
   cells.forEach(function (c) {
     const item = c('itemname'), cat1 = wlKey_(c('itemcategory1'));
     if (!item || (cat1 && cat1 !== 'wine')) return;
     const p = { item: item, vendor: c('vendorname'), date: wlDate_(c('transactiondate')), uom: c('purchaseunit'), cost: wlNumber_(c('amounteach')),
-      cat2: c('itemcategory2'), cat3: c('itemcategory3') };
+      cat2: category(c('itemcategory2')), cat3: category(c('itemcategory3')) };
     if (!p.date) return; // subtotal lines
+    if (wlKey_(p.uom) === 'each' && !p.cat2) { charges[item] = true; return; }
     const was = latest[wlKey_(item)];
     if (!was || p.date >= was.date) latest[wlKey_(item)] = p;
   });
   const rows = Object.keys(latest).map(function (k) { return latest[k]; });
   if (!rows.length) throw new Error('This purchases report has no wine.');
-  return { rows: rows, warnings: [] };
+  return { rows: rows, warnings: Object.keys(charges).map(function (i) { return '"' + i + '" is a charge, not a wine, and is left out.'; }) };
 }
 
-/** Live bottle buttons. Two buttons for one wine: the newest counts, and different prices are called out. */
+/** Every live button: { item, price, created, btl }. Which ones are wines is known only against the list. */
 function parseToast_(cells) {
-  const by = {}, warnings = [];
+  const rows = [];
   cells.forEach(function (c) {
+    if (!c('name') || wlFlag_(c('archived')) || wlFlag_(c('modifier'))) return;
     const m = c('name').match(/^BTL\s+(.+)$/i);
-    if (!m || wlFlag_(c('archived')) || wlFlag_(c('modifier'))) return;
-    const t = { item: m[1], price: wlNumber_(c('base price')), created: wlDate_(c('created date')) };
-    const was = by[wlKey_(t.item)];
-    if (was && was.price !== t.price) {
-      warnings.push('"' + t.item + '" has two live Toast buttons, at $' + was.price + ' and $' + t.price + '. The newer one is used.');
-    }
-    if (!was || t.created >= was.created) by[wlKey_(t.item)] = t;
+    rows.push({ item: m ? m[1] : c('name'), btl: !!m, price: wlNumber_(c('base price')), created: wlDate_(c('created date')) });
   });
-  const rows = Object.keys(by).map(function (k) { return by[k]; });
-  if (!rows.length) throw new Error('This Toast export has no live bottle buttons (names starting with BTL).');
-  return { rows: rows, warnings: warnings };
+  if (!rows.length) throw new Error('This Toast export has no live items.');
+  return { rows: rows, warnings: [] };
 }
 
 /* ================================================================ applying a report */
 
 /**
  * A report applied to the wines on file. Nothing passed in is changed.
- * @return {{ wines: [], updated: number, added: [items], unmatched: [items], missing: [items], otherUnit: [items], older: number }}
- *   unmatched  Toast buttons with no wine of that name
+ * @return {{ wines: [], updated: number, added: [items], unmatched: [items], missing: [items], otherUnit: [items], older: number, warnings: [] }}
+ *   unmatched  BTL buttons with no wine of that name
  *   missing    wines on the list that the file does not have
  *   otherUnit  wines bought in another unit than they are counted in (cost kept)
  *   older      purchases before the one on file (skipped)
@@ -263,15 +260,14 @@ function applyWineReport_(onFile, report) {
   const wines = onFile.map(function (w) { return Object.assign({}, w); });
   const by = {}, inFile = {};
   wines.forEach(function (w) { by[wlKey_(w.item)] = w; });
-  const out = { wines: wines, updated: 0, added: [], unmatched: [], missing: [], otherUnit: [], older: 0 };
+  const out = { wines: wines, updated: 0, added: [], unmatched: [], missing: [], otherUnit: [], older: 0, warnings: report.warnings.slice() };
   if (report.kind === 'inventory') wines.forEach(function (w) { w.count = null; });
-  if (report.kind === 'toast') wines.forEach(function (w) { w.toastPrice = null; });
+  if (report.kind === 'toast') { applyToast_(out, by, report.rows); return out; }
 
   report.rows.forEach(function (r) {
     let w = by[wlKey_(r.item)];
     inFile[wlKey_(r.item)] = true;
     if (!w) {
-      if (report.kind === 'toast') { out.unmatched.push(r.item); return; }
       w = by[wlKey_(r.item)] = newWine_(r.item);
       wines.push(w);
       out.added.push(r.item);
@@ -281,7 +277,6 @@ function applyWineReport_(onFile, report) {
     } else {
       out.updated++;
     }
-    if (report.kind === 'toast') { w.toastPrice = r.price; return; }
     if (r.cat2) w.cat2 = r.cat2;
     if (r.cat3) w.cat3 = r.cat3;
     if (report.kind === 'inventory') {
@@ -296,11 +291,37 @@ function applyWineReport_(onFile, report) {
       out.otherUnit.push(w.item);
     }
   });
-  if (report.kind !== 'purchases') {
+  if (report.kind === 'inventory') {
     out.missing = wines.filter(function (w) { return w.status === WL_STATUS_ON && !inFile[wlKey_(w.item)]; })
       .map(function (w) { return w.item; });
   }
   return out;
+}
+
+/** Toast prices, into `out`. `by` is every wine by its key. */
+function applyToast_(out, by, buttons) {
+  const found = {};
+  buttons.forEach(function (b) {
+    const k = wlKey_(b.item);
+    if (by[k]) (found[k] = found[k] || []).push(b);
+    else if (b.btl) out.unmatched.push(b.item);
+  });
+  out.wines.forEach(function (w) {
+    const all = found[wlKey_(w.item)] || [], btl = all.filter(function (b) { return b.btl; });
+    const use = btl.length ? btl : all;
+    w.toastPrice = null;
+    if (!use.length) {
+      if (w.status === WL_STATUS_ON) out.missing.push(w.item);
+      return;
+    }
+    const pick = use.reduce(function (a, b) { return b.created >= a.created ? b : a; });
+    w.toastPrice = pick.price;
+    out.updated++;
+    if (use.some(function (b) { return b.price !== pick.price; })) {
+      out.warnings.push('"' + w.item + '" has several live Toast buttons, at ' +
+        use.map(function (b) { return '$' + b.price; }).join(' and ') + '. $' + pick.price + ' is used.');
+    }
+  });
 }
 
 /* ================================================================ the old workbook */

@@ -30,6 +30,8 @@ function app() {
   ctx.saveSettings(ctx.id, { propertyAdmins: ['gm@example.com'], propertyUsers: ['somm@example.com'] });
   ctx.saveSettings(ctx.otherId, { propertyAdmins: ['other@example.com'], propertyUsers: [] });
   ctx.data = () => ctx.getWineListData(ctx.id);
+  /** The preview of one file; throws its error. */
+  ctx.preview = csv => { const p = ctx.previewUploads(ctx.id, [csv])[0]; if (p.error) throw new Error(p.error); return p; };
   ctx.wine = item => ctx.data().wines.filter(w => w.item === item)[0];
   ctx.sections = list => ctx.saveSections(ctx.id, list, ctx.data().sectionsSaved).sections;
   return ctx;
@@ -41,7 +43,7 @@ console.log('Wine List: uploads');
 
 test('inventory adds each wine once, as New, and leaves other items out', () => {
   const a = app();
-  const pv = a.previewUpload(a.id, sample.inventoryCsv());
+  const pv = a.preview(sample.inventoryCsv());
   same([pv.kind, pv.rows, pv.updated, pv.added.length], ['inventory', 6, 0, 6]);
   assert.strictEqual(a.data().wines.length, 0, 'the preview writes nothing');
   a.commitUpload(a.id, sample.inventoryCsv(), 'dec.csv');
@@ -55,7 +57,7 @@ test('the next inventory replaces every count and keeps what was typed', () => {
   a.commitUpload(a.id, sample.inventoryCsv(), 'a.csv');
   a.saveWines(a.id, [{ item: BEAUJ, fields: { name: 'Morgon', price: 48, status: 'On list' } }, { item: CHABLIS, fields: { status: 'On list' } }]);
   const next = sample.inventoryCsv(sample.INV.filter(r => r[0] !== CHABLIS).map(r => r[0] === BEAUJ ? [r[0], r[1], 15, 6, r[4], r[5], r[6]] : r));
-  same(a.previewUpload(a.id, next).missing, [CHABLIS]);
+  same(a.preview(next).missing, [CHABLIS]);
   a.commitUpload(a.id, next, 'b.csv');
   const w = a.wine(BEAUJ);
   same([w.name, w.price, w.status, w.cost, w.count], ['Morgon', 48, 'On list', 15, 6]);
@@ -65,34 +67,46 @@ test('the next inventory replaces every count and keeps what was typed', () => {
 test('purchases: the latest purchase counts, and a case price does not become the cost', () => {
   const a = app();
   a.commitUpload(a.id, sample.inventoryCsv(), 'inv.csv');
-  same([a.previewUpload(a.id, sample.purchasesCsv()).otherUnit, a.previewUpload(a.id, sample.purchasesCsv()).added], [[CHABLIS], ['WHITE Muster Riesling 2023']]);
+  same([a.preview(sample.purchasesCsv()).otherUnit, a.preview(sample.purchasesCsv()).added], [[CHABLIS], ['WHITE Muster Riesling 2023']]);
+  assert.match(a.preview(sample.purchasesCsv()).warnings[0], /Split Case Fee.*charge/);
   a.commitUpload(a.id, sample.purchasesCsv(), 'buy.csv');
   const b = a.wine(BEAUJ), c = a.wine(CHABLIS);
   same([b.vendor, b.lastPurchase, b.cost, b.count], ['Example Wine Co', '2026-12-09', 16.5, 18]);
   same([c.vendor, c.lastPurchase, c.cost, c.uom], ['Example Wine Co', '2026-12-02', 24, 'BTL (750 ML)']);
   const old = sample.purchasesCsv([[BEAUJ, 'Wine', 'Long Ago', '1/2/2025', 'BTL (750 ML)', 9]]);
-  assert.strictEqual(a.previewUpload(a.id, old).older, 1);
+  assert.strictEqual(a.preview(old).older, 1);
   a.commitUpload(a.id, old, 'old.csv');
   same([a.wine(BEAUJ).vendor, a.wine(BEAUJ).cost], ['Example Wine Co', 16.5]);
 });
 
-test('Toast: live BTL buttons set the Toast price, never the menu price', () => {
+test('Toast: live buttons set the Toast price, never the menu price', () => {
   const a = app();
   a.commitUpload(a.id, sample.inventoryCsv(), 'inv.csv');
   a.saveWines(a.id, [{ item: BEAUJ, fields: { price: 50 } }]);
-  const pv = a.previewUpload(a.id, sample.toastCsv());
-  same([pv.kind, pv.rows, pv.updated, pv.unmatched, pv.warnings.length], ['toast', 5, 4, ['Unknown Wine'], 1]);
+  const pv = a.preview(sample.toastCsv());
+  same([pv.kind, pv.updated, pv.unmatched, pv.warnings.length], ['toast', 4, ['Unknown Wine'], 1]);
+  assert.match(pv.warnings[0], /\$62 and \$58\. \$62 is used/);
   a.commitUpload(a.id, sample.toastCsv(), 'toast.csv');
+  same([a.wine('RED Exemple Pauillac 2015').toastPrice, a.wine('SPARK Maison Exemple Brut').toastPrice], [2400, 125], 'the exact name, and BTL before it');
   same([a.wine(BEAUJ).toastPrice, a.wine(BEAUJ).price, a.wine('RED Muestra Rioja 2017').toastPrice, a.wine(CHABLIS).toastPrice], [48, 50, 62, null]);
   a.commitUpload(a.id, sample.toastCsv([['BTL ' + CHABLIS, 80, '']]), 'toast2.csv');
   same([a.wine(BEAUJ).toastPrice, a.wine(CHABLIS).toastPrice], [null, 80], 'a button that is gone loses its price');
 });
 
+test('files chosen together build on each other, whatever their order', () => {
+  const a = app();
+  const [toast, buy, bad, inv, again] = a.previewUploads(a.id, [sample.toastCsv(), sample.purchasesCsv(), 'a,b\n1,2\n', sample.inventoryCsv(), sample.inventoryCsv()]);
+  same([inv.added.length, buy.added.length, buy.updated, toast.updated, toast.wines], [6, 1, 2, 4, 7]);
+  assert.match(bad.error, /not one of the three/);
+  assert.match(again.error, /Another inventory file/);
+  assert.strictEqual(a.data().wines.length, 0);
+});
+
 test('a file that is none of the three is refused', () => {
   const a = app();
-  assert.throws(() => a.previewUpload(a.id, 'Report,Date\nP&L,Oct\n'), /not one of the three reports/);
-  assert.throws(() => a.previewUpload(a.id, ''), /not one of the three reports/);
-  assert.throws(() => a.previewUpload(a.id, sample.inventoryCsv(sample.INV.slice(-1))), /has no wine/);
+  assert.throws(() => a.preview('Report,Date\nP&L,Oct\n'), /not one of the three reports/);
+  assert.throws(() => a.preview(''), /not one of the three reports/);
+  assert.throws(() => a.preview(sample.inventoryCsv(sample.INV.slice(-1))), /has no wine/);
 });
 
 console.log('Wine List: editing');
@@ -115,7 +129,7 @@ test('a wine added by hand is found by the next upload', () => {
   const a = app();
   assert.strictEqual(a.addWine(a.id, '  ' + BEAUJ + ' ').status, 'New');
   assert.throws(() => a.addWine(a.id, BEAUJ.toLowerCase()), /already in the list/);
-  assert.strictEqual(a.previewUpload(a.id, sample.inventoryCsv()).updated, 1);
+  assert.strictEqual(a.preview(sample.inventoryCsv()).updated, 1);
 });
 
 test('sections keep their wines when renamed and moved; a deleted one lets them go', () => {
@@ -180,7 +194,7 @@ console.log('Wine List: access');
 test('users edit wines; only admins upload, delete, and change sections and settings', () => {
   const a = app();
   a.commitUpload(a.id, sample.inventoryCsv(), 'inv.csv');
-  const adminOnly = [() => a.previewUpload(a.id, sample.inventoryCsv()), () => a.commitUpload(a.id, sample.inventoryCsv(), 'x'), () => a.deleteWines(a.id, [BEAUJ]),
+  const adminOnly = [() => a.preview(sample.inventoryCsv()), () => a.commitUpload(a.id, sample.inventoryCsv(), 'x'), () => a.deleteWines(a.id, [BEAUJ]),
     () => a.saveSections(a.id, [], ''), () => a.getSettings(a.id), () => a.saveSettings(a.id, {}), () => a.getGlobalAdmins()];
   a.__setUser('somm@example.com');
   same([a.getBootstrap().properties, a.data().session.isAdmin], [[{ id: a.id, name: 'Sample Grill', role: 'user' }], false]);

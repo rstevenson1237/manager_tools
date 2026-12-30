@@ -300,7 +300,7 @@
               <input id="csv-file" type="file" accept=".csv" multiple @change="onFiles($event.target.files); $event.target.value = ''">
             </label>
             <div v-for="u in ups" :key="u.id" class="card" style="display:flex;flex-direction:column;gap:8px">
-              <div class="row" style="align-items:center"><h2>{{ u.preview ? u.preview.label : u.name }}</h2><button class="link" @click="ups = ups.filter(x => x.id !== u.id)" :disabled="savingUploads">Remove</button></div>
+              <div class="row" style="align-items:center"><h2>{{ u.preview ? u.preview.label : u.name }}</h2><button class="link" @click="removeUpload(u)" :disabled="savingUploads">Remove</button></div>
               <div v-if="u.preview" class="muted">{{ u.name }}</div>
               <div v-if="!u.preview && !u.error" class="muted"><span class="spin"></span>Reading the file…</div>
               <div v-if="u.error" class="banner warn">{{ u.error }}<br><span class="muted">Nothing was changed.</span></div>
@@ -390,7 +390,7 @@
   const REPORT_HELP = {
     inventory: 'R365 Variance Details, as CSV. Sets every count, the unit and the cost, and adds new wines.',
     purchases: 'R365 Receiving by Purchased Item, as CSV. Sets the vendor and the last purchase, and adds new wines.',
-    toast: 'Toast menu item export, as CSV. Sets every Toast price, from buttons named BTL and the R365 item name.'
+    toast: 'Toast menu item export, as CSV. Sets every Toast price, from the button named BTL and the R365 item name, or named exactly as the item.'
   };
   const onList = w => w.status === 'On list';
   /** What can be wrong with a wine. `flag` shows on its row; every key is also a choice under Show. */
@@ -437,7 +437,7 @@
         active: null, picked: {}, newItem: '', adding: false,
         pending: {}, syncStatus: {}, syncErrors: {}, syncing: false,
         outline: [], outlineSaved: '[]', sectionsError: '', savingSections: false, keySeq: 0,
-        ups: [], upSeq: 0, savingUploads: false,
+        ups: [], upSeq: 0, previewRun: 0, savingUploads: false,
         old: { link: '', preview: null, error: '', busy: false },
         settingsDraft: null, settingsError: '', newAdmin: '', newUser: '',
         globalDraft: null, globalError: '', newGlobal: '',
@@ -551,7 +551,7 @@
       },
       selectProperty(p) {
         this.activeProperty = p;
-        this.loaded = false; this.view = 'list'; this.filter = 'on'; this.search = ''; this.ups = [];
+        this.loaded = false; this.view = 'list'; this.filter = 'on'; this.search = ''; this.ups = []; this.previewRun++;
         this.old = { link: '', preview: null, error: '', busy: false };
         this.loadData(true);
       },
@@ -735,29 +735,36 @@
       },
 
       /* ---------- upload ---------- */
-      onFiles(files) {
-        Array.from(files).forEach(async f => {
+      async onFiles(files) {
+        const list = Array.from(files); // the input is emptied right after this call
+        for (const f of list) {
           this.ups.push({ id: ++this.upSeq, name: f.name, text: null, preview: null, error: '' });
           const u = this.ups[this.ups.length - 1];
-          try {
-            u.text = await readText(f);
-            const pv = await gas('previewUpload', this.activeProperty.id, u.text);
-            if (this.ups.some(x => x !== u && x.preview && !x.error && x.preview.kind === pv.kind)) {
-              throw new Error('Another ' + pv.label.toLowerCase() + ' file is already chosen. Remove one of them.');
-            }
-            u.preview = pv;
-          } catch (err) { u.error = err.message; }
-        });
+          u.text = await readText(f);
+        }
+        this.previewUploads();
+      },
+      removeUpload(u) { this.ups = this.ups.filter(x => x.id !== u.id); this.previewUploads(); },
+      /** Preview every chosen file together, since each one builds on the ones saved before it. */
+      async previewUploads() {
+        const list = this.ups.slice(), run = ++this.previewRun;
+        if (!list.length) return;
+        list.forEach(u => { u.preview = null; u.error = ''; });
+        try {
+          const res = await gas('previewUploads', this.activeProperty.id, list.map(u => u.text));
+          if (run !== this.previewRun) return; // files were added or removed meanwhile
+          res.forEach((r, i) => { if (r.error) list[i].error = r.error; else list[i].preview = r; });
+        } catch (err) { if (run === this.previewRun) list.forEach(u => { u.error = err.message; }); }
       },
       uploadSummary(p) {
-        if (p.kind === 'toast') return plural(p.updated, 'wine') + ' matched to a Toast price, out of ' + plural(p.rows, 'live bottle button') + '.';
+        if (p.kind === 'toast') return plural(p.updated, 'wine') + ' matched to a Toast price, out of ' + p.wines + '.';
         return plural(p.rows, 'wine') + ' in the file: ' + p.updated + ' already here, ' + p.added.length + ' new.' + (p.older ? ' ' + p.older + ' skipped: a later purchase is on file.' : '');
       },
       uploadDetails(p) {
         return [
           { label: plural(p.added.length, 'new wine') + ' to set up', names: p.added, info: true },
           { label: plural(p.missing.length, 'wine') + (p.kind === 'toast' ? ' on the list without a Toast button' : ' on the list but not in this file'), names: p.missing },
-          { label: plural(p.unmatched.length, 'Toast button') + ' that match no wine here', names: p.unmatched },
+          { label: plural(p.unmatched.length, 'BTL button') + ' in Toast matching no wine here', names: p.unmatched },
           { label: plural(p.otherUnit.length, 'wine') + ' bought in another unit than counted: cost not changed', names: p.otherUnit },
           { label: plural(p.warnings.length, 'thing') + ' to check in the file', names: p.warnings }
         ].filter(d => d.names.length);

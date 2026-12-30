@@ -71,8 +71,10 @@ and a preview shows what will change before anything is saved.
 - Uploads never change what is typed in the list, including the menu price.
 - A purchase changes the cost only when it is for the unit the wine is counted
   in, so a case price does not become a bottle cost.
-- Toast buttons match by name: `BTL ` + the R365 item name. Archived buttons
-  and modifiers do not count.
+- Toast buttons match by name: `BTL ` + the R365 item name or, without one, the
+  item name exactly. Case and spacing do not matter; any other difference does.
+  Archived buttons, modifiers and `GL ` (glass) buttons do not count.
+- Charges coded to wine, such as Split Case Fee, are left out.
 
 ## 5. Copying an old spreadsheet
 

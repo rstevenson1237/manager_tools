@@ -4,23 +4,43 @@
  * again against what is on file at that moment.
  ******************************************************************************/
 
-/** Read a file and work out what it changes. Writes nothing. */
-function reportPlan_(ss, csvContent) {
-  const report = parseWineReport_(Utilities.parseCsv(String(csvContent || '')));
-  const plan = applyWineReport_(readWines_(ss), report);
-  plan.report = report;
+/** What a report changes in `wines`. Writes nothing. */
+function reportPlan_(wines, report) {
+  const plan = applyWineReport_(wines, report);
+  plan.kind = report.kind;
   plan.label = WL_REPORTS.filter(function(r){ return r.key === report.kind; })[0].label;
   return plan;
 }
 
-/** Admin-only (this property). What a report holds and what saving it changes. */
-function previewUpload(propertyId, csvContent) {
+/**
+ * Admin-only (this property). What the chosen files hold and what saving them
+ * changes. They are worked out in the order they will be saved, each on top of
+ * the one before, so a Toast price finds a wine the inventory file adds.
+ * Returns, per file and in the order given, a preview or { error }.
+ */
+function previewUploads(propertyId, csvContents) {
   requireAdmin_(propertyId);
-  const plan = reportPlan_(getSpreadsheetForProperty_(propertyId), csvContent);
-  return {
-    kind: plan.report.kind, label: plan.label, rows: plan.report.rows.length, warnings: plan.report.warnings,
-    updated: plan.updated, added: plan.added, unmatched: plan.unmatched, missing: plan.missing, otherUnit: plan.otherUnit, older: plan.older
-  };
+  let wines = readWines_(getSpreadsheetForProperty_(propertyId));
+  const files = csvContents.map(function(csv){
+    try { return { report: parseWineReport_(Utilities.parseCsv(String(csv || ''))) }; }
+    catch (e) { return { error: String(e.message || e) }; }
+  });
+  const out = files.map(function(f){ return { error: f.error }; });
+  WL_REPORTS.forEach(function(r){
+    let first = true;
+    files.forEach(function(f, i){
+      if (!f.report || f.report.kind !== r.key) return;
+      if (!first) { out[i] = { error: 'Another ' + r.label.toLowerCase() + ' file is already chosen. Remove one of them.' }; return; }
+      first = false;
+      const plan = reportPlan_(wines, f.report);
+      wines = plan.wines;
+      out[i] = {
+        kind: plan.kind, label: plan.label, rows: f.report.rows.length, wines: wines.length, warnings: plan.warnings, updated: plan.updated,
+        added: plan.added, unmatched: plan.unmatched, missing: plan.missing, otherUnit: plan.otherUnit, older: plan.older
+      };
+    });
+  });
+  return out;
 }
 
 /** Admin-only (this property). Save a report. */
@@ -28,12 +48,12 @@ function commitUpload(propertyId, csvContent, fileName) {
   requireAdmin_(propertyId);
   return withLock_(function(){
     const ss = getSpreadsheetForProperty_(propertyId);
-    const plan = reportPlan_(ss, csvContent);
+    const plan = reportPlan_(readWines_(ss), parseWineReport_(Utilities.parseCsv(String(csvContent || ''))));
     writeWines_(ss, plan.wines);
     const changes = {};
     changes[UPLOAD_ROW_PREFIX + plan.label] = stamp_(fileName);
     writeConfigRows_(ss, changes);
-    return { kind: plan.report.kind, label: plan.label, updated: plan.updated, added: plan.added.length };
+    return { kind: plan.kind, label: plan.label, updated: plan.updated, added: plan.added.length };
   });
 }
 

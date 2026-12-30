@@ -26,20 +26,22 @@ const BUY_HEAD = ['ItemName', 'ItemCategory1', 'ItemCategory2', 'ItemCategory3',
 /** [item, cat1, vendor, date, unit, cost each] */
 const BUY = [
   ['RED Test Beaujolais 2022', 'Wine', 'Sample Imports', '11/3/2026 12:00:00 AM', B, 15],
-  ['RED Test Beaujolais 2022', 'Wine', 'Example Wine Co', '12/9/2026 12:00:00 AM', B, 16.5],   // the latest counts
-  ['RED Test Beaujolais 2022', 'Wine', 'Sample Imports', '12/1/2026 12:00:00 AM', B, 15.5],
+  ['RED Test Beaujolais 2022', 'Wine', 'Example Wine Co', '12/09/26', B, 16.5],   // the latest counts
+  ['RED Test Beaujolais 2022', 'Wine', 'Sample Imports', '12/01/26', B, 15.5],
   ['WHITE Sample Chablis 2021', 'Wine', 'Example Wine Co', '12/2/2026 12:00:00 AM', 'Case (12)', 288], // a case price is not a bottle cost
   ['WHITE Muster Riesling 2023', 'Wine', 'Example Wine Co', '12/2/2026 12:00:00 AM', B, 17],    // not in inventory yet: new
+  ['Split Case Fee', 'Wine', 'Example Wine Co', '12/02/26', 'Each', 4],                          // a charge
   ['VODKA Not A Wine', 'Liquor', 'Spirits Inc', '12/2/2026 12:00:00 AM', 'BTL (1 L)', 20]
 ];
-/** R365 puts three lines above the header. */
-const purchasesCsv = rows => 'Receiving by Purchased Item\nSample Grill\n\n' + csv([BUY_HEAD].concat((rows || BUY).map(r => [r[0], r[1], '', '', r[2], r[3], r[4], r[5]])));
+/** R365 puts three lines above the header, and has written dates both as 12/9/2026 12:00:00 AM and as 12/09/26. */
+const purchasesCsv = rows => 'Receiving by Purchased Item\nSample Grill\n\n' + csv([BUY_HEAD].concat((rows || BUY).map(r => [r[0], r[1], 'None', 'None', r[2], r[3], r[4], r[5]])));
 
 const TOAST_HEAD = ['Item ID', 'Name', 'Base Price', 'Created Date', 'Archived', 'Modifier'];
 /** [name, price, created, archived, modifier] */
 const TOAST = [
   ['BTL SPARK Maison Exemple Brut', 125, '2/1/2025'],
-  ['BTL RED Exemple Pauillac 2015', 2400, '2/1/2025'],
+  ['RED Exemple Pauillac 2015', 2400, '2/1/2025'],            // no BTL button: the exact name counts
+  ['SPARK Maison Exemple Brut', 30, '9/1/2026'],              // a BTL button wins over the exact name, even an older one
   ['BTL red test  beaujolais 2022', 48, '2/1/2025'],          // case and spacing do not matter
   ['BTL RED Muestra Rioja 2017', 62, '9/1/2026'],             // the newer of two buttons counts
   ['BTL RED Muestra Rioja 2017', 58, '1/5/2024'],
