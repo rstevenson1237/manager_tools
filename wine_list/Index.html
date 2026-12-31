@@ -17,6 +17,7 @@
     nav.top .tab:hover:not(:disabled){background:#F1F2EF;}
     nav.top .tab.active,nav.top .tab.active:hover:not(:disabled){background:var(--brand-soft);color:var(--brand-dark);font-weight:600;}
     nav.top .tab .count{font-size:12px;color:var(--muted);margin-left:6px;font-weight:400;}
+    nav.top .tab .unsaved{color:var(--bad);font-size:12px;font-weight:600;}
     nav.top .who{margin-left:auto;font-size:12px;color:var(--muted);display:flex;gap:10px;align-items:center;}
     main{max-width:1440px;margin:0 auto;padding:20px 16px 60px;display:flex;flex-direction:column;gap:16px;}
     h1{margin:0;font-size:24px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;}
@@ -42,7 +43,7 @@
     .stat .label{font-size:12px;color:var(--muted);font-weight:600;}
     .stat .value{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;}
     .stat .sub{font-size:12px;color:var(--muted);}
-    .good{color:var(--good);} .bad{color:var(--bad);} .muted{color:var(--muted);font-size:12px;}
+    .good{color:var(--good);} .bad{color:var(--bad);} .muted{color:var(--muted);font-size:12px;} .muted.bad{color:var(--bad);}
     .badge{display:inline-block;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;letter-spacing:.02em;white-space:nowrap;}
     .badge.spike{background:#E8E9E6;color:#3D434B;} .badge.trend{background:var(--bad);color:#fff;}
     .badge.impact{background:var(--bad-soft);color:#6B3608;border:1px solid #C9772E;}
@@ -83,16 +84,18 @@
     .stat button.link{font-size:12px;}
     /* the list: header row and wine column stay put while the rest scrolls */
     .wl-scroll{max-height:75vh;overflow:auto;overscroll-behavior:contain;}
-    .wl-table{min-width:1340px;border-collapse:separate;border-spacing:0;}
+    .wl-table{min-width:1390px;table-layout:fixed; /* fixed, so that opening a row moves no column; Notes takes what is left */ border-collapse:separate;border-spacing:0;}
     .wl-table td,.wl-table th{text-align:left;vertical-align:top;}
     .wl-table td.num,.wl-table th.num{text-align:right;}
     .wl-table th{z-index:3;height:39px;}
-    .wl-table .pick{position:sticky;left:0;width:38px;min-width:38px;padding-right:0;}
-    .wl-table .wine{position:sticky;left:38px;white-space:normal;width:270px;min-width:270px;box-shadow:inset -1px 0 0 #E2E2DC;}
+    .wl-table .pick{position:sticky;left:0;width:38px;padding-right:0;}
+    .wl-table .wine{position:sticky;left:38px;white-space:normal;width:262px;box-shadow:inset -1px 0 0 #E2E2DC;}
     .wl-table td.pick,.wl-table td.wine{z-index:1;background:#fff;}
     .wl-table th.pick,.wl-table th.wine{z-index:4;}
-    .wl-table .note{white-space:normal;min-width:150px;max-width:220px;}
-    .wl-table .sect{white-space:normal;min-width:130px;max-width:190px;}
+    .wl-table .note,.wl-table .sect,.wl-table .stor{white-space:normal;overflow-wrap:anywhere;}
+    .wl-table .vint{width:72px;} .wl-table .sect{width:150px;} .wl-table .bin{width:56px;} .wl-table .price{width:74px;} .wl-table .toastp{width:66px;}
+    .wl-table .cost{width:144px;} .wl-table .count{width:62px;} .wl-table .par{width:58px;} .wl-table .last{width:118px;} .wl-table .stor{width:90px;} .wl-table .stat-col{width:96px;}
+    .wl-table tr.on td[data-f]:not(.wine){padding-left:4px;padding-right:4px;}
     .wl-table tr.sec td{position:sticky;top:38px;z-index:2;white-space:normal;}
     .wl-table tr.sec .sec-label{position:sticky;left:10px;}
     .wl-table tr.wine-row td[data-f]{cursor:text;}
@@ -104,13 +107,20 @@
     button.cell:hover:not(:disabled){background:none;color:var(--brand);}
     button.cell.unset{font-weight:400;color:var(--muted);}
     button.ghost:disabled{background:#fff;color:#9AA0A8;}
-    .wl-table tr.on .sect{min-width:210px;}
     .badges{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px;}
     .badge.warn{background:var(--bad-soft);color:#6B3608;border:1px solid #C9772E;}
     .wl-table .badge.warn,.ph-card .badge.warn{white-space:normal;border-radius:10px;} /* a long cost warning must not widen the column */
     .badge.new{background:#5A3FA0;color:#fff;} .badge.on{background:var(--brand-soft);color:var(--brand-dark);} .badge.off{background:#E8E9E6;color:#3D434B;}
     .bulk{background:var(--brand-soft);border:1px solid #C9D8EE;border-radius:10px;padding:10px 14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;}
     .bulk select{min-height:34px;max-width:260px;}
+    /* section picker */
+    .sp{display:block;}
+    .bulk .sp input{min-height:34px;width:260px;}
+    .sp-list{position:fixed;z-index:20;margin:0;padding:4px;list-style:none;background:#fff;border:1px solid #C9CCD1;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.18);max-height:280px;overflow:auto;overscroll-behavior:contain;width:400px;max-width:90vw;}
+    .sp-list li{padding:7px 10px;border-radius:6px;cursor:pointer;font-size:13px;white-space:normal;}
+    .sp-list li.hot{background:var(--brand-soft);color:var(--brand-dark);}
+    .sp-list li.now{font-weight:700;}
+    .sp-list li.nothing{color:var(--muted);cursor:default;}
     /* the list on a phone: one card per wine instead of the table */
     .phone main{padding:12px 12px 40px;gap:12px;}
     .phone nav.top{gap:6px 12px;padding:8px 12px;}
@@ -173,7 +183,7 @@
         <option v-for="p in bootstrap.properties" :key="p.id" :value="p.id">{{ p.name }}</option>
       </select>
       <div class="tabs" role="tablist">
-        <button v-for="v in views" :key="v.key" role="tab" :aria-selected="view === v.key" :class="['tab', { active: view === v.key }]" @click="go(v.key)">{{ v.label }}</button>
+        <button v-for="v in views" :key="v.key" role="tab" :aria-selected="view === v.key" :class="['tab', { active: view === v.key }]" @click="go(v.key)">{{ v.label }}<span v-if="unsavedTabs[v.key]" class="unsaved"> · not saved</span></button>
       </div>
       <div class="who">
         <span>{{ session.email || bootstrap.email }}<template v-if="bootstrap.isGlobalAdmin"> · global admin</template><template v-else-if="session.isAdmin"> · admin</template></span>
@@ -188,7 +198,8 @@
       <!-- ============================== WINE LIST ============================== -->
       <template v-if="loaded && view === 'list'">
         <div class="row">
-          <h1 v-if="!phone">{{ activeProperty.name }} · Wine list</h1>
+          <div><h1 v-if="!phone">{{ activeProperty.name }} · Wine list</h1>
+            <div v-if="wines.length" class="muted" :style="phone ? '' : 'margin-top:4px'">{{ dataAge }}</div></div>
           <div class="controls">
             <span class="pending-pill" v-if="pendingCount || syncing">{{ syncing ? 'Saving…' : pendingCount + ' wine' + (pendingCount === 1 ? '' : 's') + ' not saved yet' }}</span>
             <button class="small" @click="syncPending(true)" :disabled="syncing || !pendingCount">Save now</button>
@@ -227,7 +238,7 @@
             <b>{{ pickedItems.length }} selected</b>
             <button v-if="hiddenRows && allPicked && pickedItems.length < shownItems.length" class="link" @click="pickEvery">Select all {{ shownItems.length }}, also those not loaded below</button>
             <select aria-label="Set status" @change="bulkEdit('status', $event)"><option value="">Set status…</option><option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option></select>
-            <select aria-label="Set section" @change="bulkEdit('section', $event)"><option value="">Set section…</option><option v-for="s in sections" :key="s.id" :value="s.id">{{ paths[s.id] }}</option></select>
+            <section-pick value="" :options="sectionOptions" label="Set section" placeholder="Set section…" @pick="bulkSection"></section-pick>
             <button class="ghost small" @click="bulkToastPrice">Use Toast price</button>
             <button v-if="session.isAdmin" class="danger small" @click="deletePicked">Delete</button>
             <button class="link" @click="picked = {}">Clear</button>
@@ -285,8 +296,8 @@
             <table class="wl-table">
               <thead><tr>
                 <th class="pick"><input type="checkbox" aria-label="Select every wine loaded below" :checked="allPicked" @change="pickAll($event.target.checked)"></th>
-                <th class="wine">Wine</th><th>Vintage</th><th class="sect">Section</th><th>Bin</th><th class="num">Price</th><th class="num">Toast</th><th class="num">Cost</th>
-                <th class="num">Count</th><th class="num">Par</th><th>Last purchase</th><th>Storage</th><th>Status</th><th class="note">Notes</th></tr></thead>
+                <th class="wine">Wine</th><th class="vint">Vintage</th><th class="sect">Section</th><th class="bin">Bin</th><th class="num price">Price</th><th class="num toastp">Toast</th><th class="num cost">Cost</th>
+                <th class="num count">Count</th><th class="num par">Par</th><th class="last">Last purchase</th><th class="stor">Storage</th><th class="stat-col">Status</th><th class="note">Notes</th></tr></thead>
               <tbody>
                 <template v-for="r in rows" :key="r.id">
                   <tr v-if="r.head" class="sec"><td colspan="14"><span class="sec-label">{{ r.head }} · {{ r.n }}</span></td></tr>
@@ -303,22 +314,21 @@
                         <template v-else-if="syncStatus[r.w.item] === 'syncing'"><span class="spin"></span>saving</template>
                         <span v-else-if="syncStatus[r.w.item] === 'synced'" class="good">✓ saved</span>
                         <span v-else class="badge trend" style="white-space:normal">{{ syncErrors[r.w.item] }}</span></div></td>
-                    <td data-f="vintage"><input v-if="active === r.w.item" type="text" v-typed="r.w.vintage" @change="edit(r.w.item, 'vintage', $event.target.value)" aria-label="Vintage" style="width:60px"><template v-else>{{ r.w.vintage }}</template></td>
-                    <td data-f="section" class="sect"><select v-if="active === r.w.item" :value="r.w.section" @change="edit(r.w.item, 'section', $event.target.value)" aria-label="Section">
-                        <option value="">No section</option><option v-for="s in sections" :key="s.id" :value="s.id">{{ paths[s.id] }}</option></select>
+                    <td data-f="vintage"><input v-if="active === r.w.item" type="text" v-typed="r.w.vintage" @change="edit(r.w.item, 'vintage', $event.target.value)" aria-label="Vintage"><template v-else>{{ r.w.vintage }}</template></td>
+                    <td data-f="section" class="sect"><section-pick v-if="active === r.w.item" :value="r.w.section" :options="sectionOptions" none label="Section" @pick="edit(r.w.item, 'section', $event)"></section-pick>
                       <span v-else :title="paths[r.w.section]">{{ titles[r.w.section] || '—' }}</span></td>
-                    <td data-f="bin"><input v-if="active === r.w.item" type="text" v-typed="r.w.bin" @change="edit(r.w.item, 'bin', $event.target.value)" aria-label="Bin" style="width:60px"><template v-else>{{ r.w.bin }}</template></td>
-                    <td data-f="price" class="num"><input v-if="active === r.w.item" type="text" inputmode="decimal" v-typed="r.w.price" @change="edit(r.w.item, 'price', $event.target.value, $event.target)" aria-label="Menu price" style="width:72px"><b v-else>{{ money(r.w.price) }}</b></td>
+                    <td data-f="bin"><input v-if="active === r.w.item" type="text" v-typed="r.w.bin" @change="edit(r.w.item, 'bin', $event.target.value)" aria-label="Bin"><template v-else>{{ r.w.bin }}</template></td>
+                    <td data-f="price" class="num"><input v-if="active === r.w.item" type="text" inputmode="decimal" v-typed="r.w.price" @change="edit(r.w.item, 'price', $event.target.value, $event.target)" aria-label="Menu price"><b v-else>{{ money(r.w.price) }}</b></td>
                     <td class="num" :title="r.w.toastName && 'Linked to ' + r.w.toastName">{{ money(r.w.toastPrice) }}
                       <div v-if="r.w.toastPrice != null && r.w.price == null"><button class="link" style="font-size:12px" @click.stop="edit(r.w.item, 'price', r.w.toastPrice)" :aria-label="'Use the Toast price for ' + r.w.item">Use it</button></div></td>
                     <td class="num">{{ cost(r.w.cost) }}<div class="muted" :title="r.w.uom"><template v-if="r.w.cost && r.w.price">{{ Math.round(r.w.cost / r.w.price * 100) }}% · </template>{{ r.w.uom }}</div>
                       <button v-if="r.w.costIssue && r.w.cost > 0" class="link" style="font-size:12px" @click.stop="confirmCost(r.w)" :aria-label="'The cost of ' + r.w.item + ' is right'">Cost is right</button></td>
                     <td class="num">{{ qty(r.w.count) }}</td>
-                    <td data-f="par" class="num"><input v-if="active === r.w.item" type="text" inputmode="decimal" v-typed="r.w.par" @change="edit(r.w.item, 'par', $event.target.value, $event.target)" aria-label="Par" style="width:52px"><template v-else>{{ qty(r.w.par) }}</template>
+                    <td data-f="par" class="num"><input v-if="active === r.w.item" type="text" inputmode="decimal" v-typed="r.w.par" @change="edit(r.w.item, 'par', $event.target.value, $event.target)" aria-label="Par"><template v-else>{{ qty(r.w.par) }}</template>
                       <div class="muted bad" v-if="toOrder(r.w)">order {{ toOrder(r.w) }}</div></td>
                     <td>{{ dayLabel(r.w.lastPurchase) }}<div class="muted" style="white-space:normal">{{ r.w.vendor }}</div></td>
-                    <td data-f="storage"><input v-if="active === r.w.item" type="text" v-typed="r.w.storage" @change="edit(r.w.item, 'storage', $event.target.value)" aria-label="Storage" style="width:90px"><template v-else>{{ r.w.storage }}</template></td>
-                    <td data-f="status"><select v-if="active === r.w.item" :value="r.w.status" @change="edit(r.w.item, 'status', $event.target.value)" aria-label="Status" style="width:88px"><option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option></select>
+                    <td data-f="storage" class="stor"><input v-if="active === r.w.item" type="text" v-typed="r.w.storage" @change="edit(r.w.item, 'storage', $event.target.value)" aria-label="Storage"><template v-else>{{ r.w.storage }}</template></td>
+                    <td data-f="status"><select v-if="active === r.w.item" :value="r.w.status" @change="edit(r.w.item, 'status', $event.target.value)" aria-label="Status"><option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option></select>
                       <span v-else :class="['badge', { New: 'new', 'On list': 'on', 'Off list': 'off' }[r.w.status]]">{{ r.w.status }}</span></td>
                     <td data-f="notes" class="note"><input v-if="active === r.w.item" type="text" v-typed="r.w.notes" @change="edit(r.w.item, 'notes', $event.target.value)" aria-label="Notes"><template v-else>{{ r.w.notes }}</template></td>
                   </tr>
@@ -390,11 +400,12 @@
           <datalist id="toast-buttons"><option v-for="b in toastNames" :key="b" :value="b"></option></datalist>
           <div class="card flush" style="overflow:visible">
             <div style="overflow-x:auto"><table class="sx-table lk-table">
-              <thead><tr><th style="min-width:260px">Wine in R365</th><th>Cost</th><th style="min-width:380px">Toast button</th><th style="min-width:240px">{{ links.show === 'linked' ? '' : 'Another button' }}</th></tr></thead>
+              <thead><tr><th style="min-width:260px">Wine in R365</th><th>Cost</th><th>Menu price</th><th style="min-width:380px">Toast button</th><th style="min-width:240px">{{ links.show === 'linked' ? '' : 'Another button' }}</th></tr></thead>
               <tbody>
                 <tr v-for="w in linkRows" :key="w.item">
                   <td><b>{{ w.item }}</b><div class="muted">{{ w.uom }}<template v-if="w.count != null"> · {{ qty(w.count) }} in stock</template></div></td>
                   <td>{{ cost(w.cost) }}</td>
+                  <td><b>{{ money(current[w.item].price) }}</b></td>
                   <template v-if="links.show === 'linked'">
                     <td>{{ w.toastName }} · <b v-if="w.toastPrice != null">{{ money(w.toastPrice) }}</b><span v-else class="bad">no longer live in Toast</span></td>
                     <td><button class="ghost small" @click="unlink(w.item)" :disabled="links.saving">Remove link</button></td>
@@ -402,12 +413,12 @@
                   <template v-else>
                     <td><label v-for="s in links.data.suggestions[w.item] || []" :key="s.name" class="lk-choice">
                         <input type="checkbox" :checked="links.picks[w.item] === s.name" @change="pickLink(w.item, $event.target.checked ? s.name : '')">
-                        <span>{{ s.name }} · <b>{{ money(s.price) }}</b></span></label>
+                        <span>{{ s.name }} · <b>{{ money(s.price) }}</b><span v-if="s.price != null && s.price === current[w.item].price" class="good"> ✓ same as the menu</span></span></label>
                       <span v-if="!links.data.suggestions[w.item]" class="muted">No button looks like it.</span></td>
                     <td><input type="text" list="toast-buttons" :value="otherPick(w.item)" @change="pickOther(w.item, $event.target)" :aria-label="'Another Toast button for ' + w.item" placeholder="Type to search Toast"></td>
                   </template>
                 </tr>
-                <tr v-if="!linkRows.length"><td colspan="4" class="muted" style="padding:20px">No wine here.</td></tr>
+                <tr v-if="!linkRows.length"><td colspan="5" class="muted" style="padding:20px">No wine here.</td></tr>
               </tbody>
             </table></div>
             <div v-if="links.show !== 'linked'" class="savebar">
@@ -559,7 +570,71 @@
   };
   const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
 
+  /** For searching: lower case, without accents. */
+  const plain = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  /** A section chosen by typing any part of its path. Enter takes the marked one, Esc or leaving the field keeps the old one. */
+  const SectionPick = {
+    props: { value: String, options: Array, none: Boolean, label: String, placeholder: String },
+    emits: ['pick'],
+    data() { return { text: this.nameOf(this.value), typed: false, open: false, hot: -1, at: {} }; },
+    computed: {
+      found() {
+        const all = (this.none ? [{ id: '', path: 'No section' }] : []).concat(this.options);
+        if (!this.typed) return all;
+        const words = plain(this.text).split(/\s+/).filter(Boolean);
+        return all.filter(o => { const p = plain(o.path); return words.every(w => p.indexOf(w) !== -1); });
+      }
+    },
+    watch: { value() { this.reset(); } },
+    mounted() { this.move = () => { if (this.open) this.place(); }; window.addEventListener('scroll', this.move, true); window.addEventListener('resize', this.move); },
+    unmounted() { window.removeEventListener('scroll', this.move, true); window.removeEventListener('resize', this.move); },
+    methods: {
+      nameOf(id) { const o = this.options.filter(x => x.id === id)[0]; return o ? o.path : ''; },
+      reset() { this.text = this.nameOf(this.value); this.typed = false; this.open = false; this.hot = -1; },
+      /** Below the field, or above it when there is more room there. */
+      place() {
+        const b = this.$refs.input.getBoundingClientRect(), below = window.innerHeight - b.bottom, up = below < 290 && b.top > below;
+        this.at = { left: Math.max(8, Math.min(b.left, window.innerWidth - 408)) + 'px', maxHeight: Math.min(280, (up ? b.top : below) - 8) + 'px',
+          top: up ? 'auto' : b.bottom + 2 + 'px', bottom: up ? window.innerHeight - b.top + 2 + 'px' : 'auto' };
+      },
+      show() {
+        if (this.open) return;
+        this.open = true; this.place();
+        this.hot = this.found.findIndex(o => o.id === this.value && !!this.value);
+        this.scrollToHot('center');
+      },
+      onInput(e) { this.text = e.target.value; this.typed = true; this.open = true; this.place(); this.hot = this.text.trim() && this.found.length ? 0 : -1; this.scrollToHot(); },
+      scrollToHot(block) {
+        this.$nextTick(() => {
+          const list = this.$refs.list, el = list && list.children[this.hot];
+          if (!el) return;
+          const top = el.offsetTop, end = top + el.offsetHeight;
+          if (block) list.scrollTop = top - 120;
+          else if (top < list.scrollTop) list.scrollTop = top - 4;
+          else if (end > list.scrollTop + list.clientHeight) list.scrollTop = end - list.clientHeight + 4;
+        });
+      },
+      pick(o) { const changed = o.id !== this.value; this.text = o.id ? o.path : ''; this.typed = false; this.open = false; if (changed) this.$emit('pick', o.id); if (!this.value) this.$nextTick(this.reset); },
+      key(e) {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (!this.open) { this.show(); return; }
+          this.hot = Math.max(0, Math.min(this.found.length - 1, this.hot + (e.key === 'ArrowDown' ? 1 : -1)));
+          this.scrollToHot();
+        } else if (e.key === 'Enter' && this.open && this.found[this.hot]) this.pick(this.found[this.hot]);
+        else if (e.key === 'Escape') this.reset();
+      }
+    },
+    template: `<span class="sp"><input ref="input" type="text" role="combobox" autocomplete="off" aria-autocomplete="list" :aria-expanded="open" :aria-label="label" :placeholder="placeholder || 'Type to search'"
+        :value="text" :title="text" @focus="show" @click="show" @input="onInput" @keydown="key" @blur="reset">
+      <ul v-if="open" ref="list" class="sp-list" role="listbox" :style="at" @mousedown.prevent>
+        <li v-for="(o, i) in found" :key="o.id" role="option" :aria-selected="i === hot" :class="{ hot: i === hot, now: o.id === value }" @mousemove="hot = i" @click.stop="pick(o)">{{ o.path }}</li>
+        <li v-if="!found.length" class="nothing">No section matches.</li>
+      </ul></span>`
+  };
+
   Vue.createApp({
+    components: { SectionPick },
     data() {
       return {
         STATUSES, LEVELS, FILTERS, REPORT_HELP, SYNC_SECONDS, toOrder,
@@ -616,6 +691,7 @@
         });
         return p;
       },
+      sectionOptions() { return this.sections.map(s => ({ id: s.id, path: this.paths[s.id] })); },
       rows() {
         const out = [];
         let n = 0;
@@ -656,7 +732,14 @@
       pickedLinks() { return Object.keys(this.links.picks); },
       toastNames() { return Array.from(new Set(this.links.data.buttons.map(b => b.name))).sort((a, b) => a.localeCompare(b)); },
       readyUploads() { return this.ups.filter(u => u.preview && !u.error); },
-      unsaved() { return this.pendingCount > 0 || this.sectionsDirty || this.pickedLinks.length > 0; }
+      /** Marked on the tab. The wine list saves itself, so only its failures count there. */
+      unsavedTabs() { return { list: Object.keys(this.syncErrors).length > 0, sections: this.sectionsDirty, links: this.pickedLinks.length > 0 }; },
+      unsaved() { return this.pendingCount > 0 || this.sectionsDirty || this.pickedLinks.length > 0; },
+      /** How old the counts and Toast prices are. The date is that of the upload. */
+      dataAge() {
+        const at = key => { const u = this.uploads.filter(x => x.key === key)[0]; return u && u.last ? 'uploaded ' + this.dayLabel(u.last.at) : 'not uploaded yet'; };
+        return 'Counts ' + at('inventory') + ' · Toast prices ' + at('toast');
+      }
     },
     watch: {
       filter() { this.place(); }, arrange() { this.place(); }, search() { this.place(); }
@@ -783,7 +866,7 @@
         if (e.key === 'Escape') {
           const cell = e.target.closest('[data-f]');
           // Put the old value back first, so that leaving the field has nothing to save.
-          if (cell && e.target.tagName === 'INPUT') { const v = this.current[item][cell.dataset.f]; e.target.value = v == null ? '' : v; }
+          if (cell && cell.dataset.f !== 'section' && e.target.tagName === 'INPUT') { const v = this.current[item][cell.dataset.f]; e.target.value = v == null ? '' : v; }
           e.target.blur(); this.active = null;
         }
         if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') {
@@ -817,8 +900,9 @@
       bulkEdit(field, e) {
         const value = e.target.value;
         e.target.value = '';
-        if (value) this.applyBulk(field, this.pickedItems.map(i => ({ item: i, to: value })), field === 'status' ? 'the status to ' + value : 'the section to ' + this.paths[value]);
+        if (value) this.applyBulk(field, this.pickedItems.map(i => ({ item: i, to: value })), 'the status to ' + value);
       },
+      bulkSection(id) { this.applyBulk('section', this.pickedItems.map(i => ({ item: i, to: id })), 'the section to ' + this.paths[id]); },
       bulkToastPrice() {
         const list = this.pickedItems.filter(i => this.current[i].toastPrice != null), without = this.pickedItems.length - list.length;
         this.applyBulk('price', list.map(i => ({ item: i, to: this.current[i].toastPrice })), 'the menu price to the Toast price',
