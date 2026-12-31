@@ -36,7 +36,7 @@ const backendSrc = GS.map(read).join('\n;\n');
 const names = Array.from(new Set((backendSrc.match(/^function ([A-Za-z0-9_]+)/gm) || []).map(m => m.slice(9))));
 const backend = `
 GasMock.installGasMock(window, { user: ${JSON.stringify(opt('--user') || ADMIN)} });
-window.HtmlService = { createHtmlOutputFromFile: function () { return { getContent: function () { return ${JSON.stringify(read('Print.html'))}; } }; } };
+window.HtmlService = { createHtmlOutputFromFile: function () { return { getContent: function () { return ${JSON.stringify(read('PrintPage.html'))}; } }; } };
 window.__backend = (function () {
 ${backendSrc}
 ;

@@ -1,6 +1,6 @@
 /*******************************************************************************
  * Print.gs — what the Print tab needs from the server: the saved wines in
- * printed order, and the property's design. Print.html lays them out as pages
+ * printed order, and the property's design. PrintPage.html lays them out as pages
  * in the browser and works out where each page breaks.
  *
  * A DESIGN is one JSON file per property: paper size, CSS, artwork, the names
@@ -8,7 +8,7 @@
  * it. An administrator uploads it. It is kept in the property's workbook, in
  * the hidden `_Print Design` sheet, cut into pieces because a cell holds at
  * most 50,000 characters. A property without one gets the plain design in
- * Print.html. Licensed fonts are never stored: the browser
+ * PrintPage.html. Licensed fonts are never stored: the browser
  * uses the ones installed on the computer that prints.
  ******************************************************************************/
 
@@ -21,7 +21,7 @@ function getPrintSetup(propertyId) {
   requireAccess_(propertyId);
   const ss = getSpreadsheetForProperty_(propertyId);
   return {
-    page: HtmlService.createHtmlOutputFromFile('Print').getContent(),
+    page: HtmlService.createHtmlOutputFromFile('PrintPage').getContent(),
     design: readPrintDesign_(ss)
   };
 }

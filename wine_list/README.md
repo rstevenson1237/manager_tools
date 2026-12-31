@@ -140,7 +140,7 @@ to order from par and count.
 1. At [script.google.com](https://script.google.com), create a **New project**
    (standalone, not from inside a Sheet).
 2. Add `WineRules.gs`, `Code.gs`, `Import.gs` and `Print.gs` as scripts, and
-   `Index.html` and `Print.html` as HTML named `Index` and `Print`. In **Project Settings**, show `appsscript.json` and
+   `Index.html` and `PrintPage.html` as HTML named `Index` and `PrintPage`. In **Project Settings**, show `appsscript.json` and
    replace it with the one here.
 3. **Deploy → New deployment → Web app**, execute as *Me*, access *Anyone within
    your domain*. The first global admin is in `DEFAULT_GLOBAL_ADMINS` in
@@ -198,7 +198,7 @@ font file in a design.
 | `contents` | `title`, `head` (pieces), `columns`, `levels` (how deep, 3 or 4), `numbers` (levels with a page number), `dots` (the level with a dotted line), `ranges` (4-7), `maxPages`, `everyPage` |
 
 A piece is `{ cls, art }` or `{ cls, text }`; `{page}` and `{style}` in a text are
-filled in. The plain design at the top of `Print.html` is an example.
+filled in. The plain design at the top of `PrintPage.html` is an example.
 
 ## 9. Files and tests
 
@@ -209,7 +209,7 @@ filled in. The plain design at the top of `Print.html` is an example.
 | `Import.gs` | Upload previews and saves |
 | `Print.gs` | The list in printed order, and the design file |
 | `Index.html` | The app's page |
-| `Print.html` | Lays out the printed pages, in a frame on the Print tab |
+| `PrintPage.html` | Lays out the printed pages, in a frame on the Print tab |
 | `tests/` | Not deployed. Made-up data only. |
 
 ```bash
