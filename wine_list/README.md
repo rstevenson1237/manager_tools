@@ -25,8 +25,8 @@ Every server function checks the role again. The access code is copied from
 One row is one wine, known by its **R365 item name**. When R365 keeps several
 vintages under one item, open the wine and choose **Add another vintage**. Each
 row has its own vintage, bin and price, and they share the item's cost and count. Click a row to edit it.
-Enter goes to the same field of the next wine, Tab to the next field, Esc
-closes the row. Edits are saved every 20 seconds or with **Save now**. One that
+Enter goes to the same field of the next wine, Tab to the next field. Esc
+cancels what is being typed and closes the row. Edits are saved every 20 seconds or with **Save now**. One that
 fails stays marked, with the reason.
 
 **Status** decides whether a wine is on the printed list:
@@ -46,7 +46,14 @@ to check;
 no Toast button; in stock but off the list; below par (with how many to order).
 
 Select several wines to set their status or section, or to copy their Toast
-prices to the menu price.
+prices to the menu price. The page asks first, and **Undo** puts the old values
+back until the next bulk change or refresh. The top checkbox selects the wines
+loaded on the page; a second click selects the rest of a long list.
+
+**On a phone** the list is one card per wine, for checking prices and updating
+bins. Tap a wine to change its price, bin, vintage, storage, status or notes. It
+is saved when you close it. Selecting, adding and naming wines are left to the
+computer.
 
 ## 3. Sections
 

@@ -107,9 +107,36 @@
     .wl-table tr.on .sect{min-width:210px;}
     .badges{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px;}
     .badge.warn{background:var(--bad-soft);color:#6B3608;border:1px solid #C9772E;}
+    .wl-table .badge.warn,.ph-card .badge.warn{white-space:normal;border-radius:10px;} /* a long cost warning must not widen the column */
     .badge.new{background:#5A3FA0;color:#fff;} .badge.on{background:var(--brand-soft);color:var(--brand-dark);} .badge.off{background:#E8E9E6;color:#3D434B;}
     .bulk{background:var(--brand-soft);border:1px solid #C9D8EE;border-radius:10px;padding:10px 14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;}
     .bulk select{min-height:34px;max-width:260px;}
+    /* the list on a phone: one card per wine instead of the table */
+    .phone main{padding:12px 12px 40px;gap:12px;}
+    .phone nav.top{gap:6px 12px;padding:8px 12px;}
+    .phone nav.top .tabs{flex-wrap:nowrap;overflow-x:auto;width:100%;order:3;}
+    .phone nav.top .tab{padding:8px 10px;white-space:nowrap;}
+    .phone nav.top .who span{display:none;}
+    .phone h1{font-size:18px;}
+    .phone select,.phone input[type=text],.phone input[type=email]{font-size:16px;} /* below 16px an iPhone zooms in on the field */
+    .ph-find{position:sticky;top:0;z-index:5;background:var(--ground);padding:8px 0;display:flex;flex-direction:column;gap:8px;}
+    .ph-find .line{display:flex;gap:8px;align-items:center;}
+    .ph-find input,.ph-find select{flex:1 1 0;min-width:0;width:100%;}
+    .ph-chips{display:flex;gap:6px;overflow-x:auto;}
+    .ph-chips button{flex:none;min-height:36px;padding:0 12px;border-radius:999px;font-size:13px;background:#fff;color:var(--ink);border:1px solid #C9CCD1;}
+    .ph-chips button.on,.ph-chips button.on:hover:not(:disabled){background:var(--brand-soft);color:var(--brand-dark);border-color:var(--brand);}
+    .ph-head{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#4A5058;padding:12px 2px 6px;}
+    .ph-card{background:#fff;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;padding:12px;}
+    .ph-card.on{border-color:var(--brand);}
+    .ph-top{display:flex;gap:12px;justify-content:space-between;align-items:flex-start;width:100%;background:none;color:var(--ink);padding:0;min-height:44px;text-align:left;font-weight:400;}
+    .ph-top:hover:not(:disabled){background:none;}
+    .ph-top .nm{font-weight:700;font-size:15px;overflow-wrap:anywhere;}
+    .ph-top .pr{font-weight:700;font-size:18px;text-align:right;white-space:nowrap;}
+    .ph-top .muted{display:block;font-size:13px;font-weight:400;margin-top:2px;}
+    .ph-edit{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;}
+    .ph-edit input,.ph-edit select{width:100%;min-height:44px;}
+    .ph-edit .wide{grid-column:1 / -1;}
+    .ph-edit button{min-height:44px;}
     /* sections */
     .sx-table td,.sx-table th{text-align:left;}
     .sx-table input[type=text],.sx-table select{min-height:34px;width:100%;}
@@ -161,7 +188,7 @@
       <!-- ============================== WINE LIST ============================== -->
       <template v-if="loaded && view === 'list'">
         <div class="row">
-          <h1>{{ activeProperty.name }} · Wine list</h1>
+          <h1 v-if="!phone">{{ activeProperty.name }} · Wine list</h1>
           <div class="controls">
             <span class="pending-pill" v-if="pendingCount || syncing">{{ syncing ? 'Saving…' : pendingCount + ' wine' + (pendingCount === 1 ? '' : 's') + ' not saved yet' }}</span>
             <button class="small" @click="syncPending(true)" :disabled="syncing || !pendingCount">Save now</button>
@@ -175,13 +202,13 @@
           <template v-else> An administrator uploads the first inventory report.</template>
         </div>
         <template v-else>
-          <div class="grid">
+          <div v-if="!phone" class="grid">
             <div v-for="c in cards" :key="c.label" class="card stat"><div class="label">{{ c.label }}</div>
               <div :class="['value', { bad: c.warn && c.n }]">{{ c.n }}</div>
               <div class="sub">{{ c.sub }}<template v-if="c.n && filter !== c.show"> · <button class="link" @click="filter = c.show">Show</button></template></div></div>
           </div>
 
-          <div class="row">
+          <div v-if="!phone" class="row">
             <div class="controls">
               <div class="field"><label for="filter">Show</label>
                 <select id="filter" v-model="filter"><option v-for="f in FILTERS" :key="f.key" :value="f.key">{{ f.label }} ({{ counts[f.key] }})</option></select></div>
@@ -196,8 +223,9 @@
           </div>
           <div class="muted" v-if="filterHint">{{ filterHint }}</div>
 
-          <div v-if="pickedItems.length" class="bulk">
+          <div v-if="!phone && pickedItems.length" class="bulk">
             <b>{{ pickedItems.length }} selected</b>
+            <button v-if="hiddenRows && allPicked && pickedItems.length < shownItems.length" class="link" @click="pickEvery">Select all {{ shownItems.length }}, also those not loaded below</button>
             <select aria-label="Set status" @change="bulkEdit('status', $event)"><option value="">Set status…</option><option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option></select>
             <select aria-label="Set section" @change="bulkEdit('section', $event)"><option value="">Set section…</option><option v-for="s in sections" :key="s.id" :value="s.id">{{ paths[s.id] }}</option></select>
             <button class="ghost small" @click="bulkToastPrice">Use Toast price</button>
@@ -205,10 +233,58 @@
             <button class="link" @click="picked = {}">Clear</button>
           </div>
 
-          <div class="card flush"><div class="wl-scroll">
+          <div v-if="!phone && lastBulk" class="banner info row" style="align-items:center">
+            <span>{{ lastBulk.text }}</span>
+            <span class="controls"><button class="ghost small" @click="undoBulk">Undo</button><button class="link" @click="lastBulk = null">Dismiss</button></span>
+          </div>
+
+          <template v-if="phone">
+            <div class="ph-find">
+              <div class="line"><input type="text" v-model="search" aria-label="Find a wine" placeholder="Find: name, bin, vendor…"></div>
+              <div class="line"><select v-model="filter" aria-label="Show"><option v-for="f in FILTERS" :key="f.key" :value="f.key">{{ f.label }} ({{ counts[f.key] }})</option></select></div>
+            </div>
+            <div class="ph-chips">
+              <button v-for="c in cards" :key="c.label" :class="{ on: filter === c.show }" :aria-pressed="filter === c.show" @click="filter = c.show">{{ c.label }} {{ c.n }}</button>
+            </div>
+            <div>
+              <template v-for="r in rows" :key="r.id">
+                <div v-if="r.head" class="ph-head">{{ r.head }} · {{ r.n }}</div>
+                <div v-else :class="['ph-card', 'wine-row', { on: active === r.w.item }]" :data-item="r.w.item" @keydown="rowKey(r.w.item, $event)">
+                  <button class="ph-top" :aria-expanded="active === r.w.item" @click="active === r.w.item ? closePhoneRow() : openPhoneRow(r.w.item)">
+                    <span><span class="nm">{{ r.w.name || r.w.item }}{{ r.w.vintage ? ' ' + r.w.vintage : '' }}</span>
+                      <span class="muted">{{ r.w.bin ? 'Bin ' + r.w.bin : 'No bin' }}<template v-if="r.w.count != null"> · {{ qty(r.w.count) }} in stock</template><template v-if="r.w.status !== 'On list'"> · {{ r.w.status }}</template></span></span>
+                    <span class="pr"><template v-if="r.w.price != null">{{ money(r.w.price) }}</template><span v-else class="muted">No price</span><span class="muted" v-if="r.w.toastPrice != null">Toast {{ money(r.w.toastPrice) }}</span></span>
+                  </button>
+                  <div v-if="active === r.w.item" class="ph-edit">
+                    <div class="field" data-f="price"><label for="ph-price">Menu price</label><input id="ph-price" type="text" inputmode="decimal" v-typed="r.w.price" @change="edit(r.w.item, 'price', $event.target.value, $event.target)"></div>
+                    <div class="field" data-f="bin"><label for="ph-bin">Bin</label><input id="ph-bin" type="text" v-typed="r.w.bin" @change="edit(r.w.item, 'bin', $event.target.value)"></div>
+                    <button v-if="r.w.toastPrice != null" class="ghost wide" :disabled="r.w.toastPrice === r.w.price" @click="edit(r.w.item, 'price', r.w.toastPrice)">Use the Toast price, {{ money(r.w.toastPrice) }}</button>
+                    <div class="field" data-f="vintage"><label for="ph-vintage">Vintage</label><input id="ph-vintage" type="text" v-typed="r.w.vintage" @change="edit(r.w.item, 'vintage', $event.target.value)"></div>
+                    <div class="field" data-f="storage"><label for="ph-storage">Storage</label><input id="ph-storage" type="text" v-typed="r.w.storage" @change="edit(r.w.item, 'storage', $event.target.value)"></div>
+                    <div class="field wide" data-f="status"><label for="ph-status">Status</label><select id="ph-status" :value="r.w.status" @change="edit(r.w.item, 'status', $event.target.value)"><option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option></select></div>
+                    <div class="field wide" data-f="notes"><label for="ph-notes">Notes</label><input id="ph-notes" type="text" v-typed="r.w.notes" @change="edit(r.w.item, 'notes', $event.target.value)"></div>
+                    <div class="muted wide">{{ r.w.item }}<template v-if="paths[r.w.section]"><br>{{ paths[r.w.section] }}</template></div>
+                    <button class="ghost" @click="closePhoneRow">Done</button><button @click="nextPhoneRow(r.w.item)">Next wine</button>
+                  </div>
+                  <!-- Below the fields: leaving a field can add a line here, and must not move Done from under the finger. -->
+                  <div class="badges" v-if="r.flags.length"><span v-for="f in r.flags" :key="f" class="badge warn">{{ f }}</span></div>
+                  <div class="muted" v-if="syncStatus[r.w.item]" style="margin-top:4px">
+                    <span v-if="syncStatus[r.w.item] === 'pending'" class="badge spike">not saved</span>
+                    <template v-else-if="syncStatus[r.w.item] === 'syncing'"><span class="spin"></span>saving</template>
+                    <span v-else-if="syncStatus[r.w.item] === 'synced'" class="good">✓ saved</span>
+                    <span v-else class="badge trend" style="white-space:normal">{{ syncErrors[r.w.item] }}</span></div>
+                </div>
+              </template>
+              <div v-if="!rows.length" class="card muted">No wine matches.</div>
+              <button v-if="hiddenRows" class="ghost" style="width:100%" @click="limit = Infinity">Show {{ hiddenRows }} more</button>
+            </div>
+            <div class="muted">Tap a wine to change its price, bin, vintage, storage, status or notes. Each wine is saved when you close it. The rest is easier on a computer.</div>
+          </template>
+
+          <div v-if="!phone" class="card flush"><div class="wl-scroll">
             <table class="wl-table">
               <thead><tr>
-                <th class="pick"><input type="checkbox" aria-label="Select every wine shown" :checked="allPicked" @change="pickAll($event.target.checked)"></th>
+                <th class="pick"><input type="checkbox" aria-label="Select every wine loaded below" :checked="allPicked" @change="pickAll($event.target.checked)"></th>
                 <th class="wine">Wine</th><th>Vintage</th><th class="sect">Section</th><th>Bin</th><th class="num">Price</th><th class="num">Toast</th><th class="num">Cost</th>
                 <th class="num">Count</th><th class="num">Par</th><th>Last purchase</th><th>Storage</th><th>Status</th><th class="note">Notes</th></tr></thead>
               <tbody>
@@ -252,7 +328,7 @@
             </table>
           </div>
           <div v-if="hiddenRows" style="padding:12px 16px"><button class="ghost" @click="limit = Infinity">Show {{ hiddenRows }} more</button></div></div>
-          <div class="muted">Click a wine to edit it. <b>Enter</b> goes to the same field of the next wine, <b>Tab</b> to the next field, <b>Esc</b> closes the row. Edits are saved every {{ SYNC_SECONDS }} seconds, or with <b>Save now</b>.
+          <div v-if="!phone" class="muted">Click a wine to edit it. <b>Enter</b> goes to the same field of the next wine, <b>Tab</b> to the next field. <b>Esc</b> cancels what you are typing and closes the row. Edits are saved every {{ SYNC_SECONDS }} seconds, or with <b>Save now</b>.
             A wine you edit stays in place until you change what is shown.</div>
         </template>
       </template>
@@ -436,6 +512,8 @@
 <script src="https://cdn.jsdelivr.net/npm/vue@3.4.31/dist/vue.global.prod.js"></script>
 <script>
   const SYNC_SECONDS = 20, FIRST_ROWS = 300;
+  /** A phone, upright or on its side. */
+  const PHONE = window.matchMedia('(max-width: 700px), (max-height: 500px) and (pointer: coarse)');
   const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   const STATUSES = ['New', 'On list', 'Off list'];
   const LEVELS = { 1: 'Style', 2: 'Country', 3: 'Region', 4: 'Appellation' };
@@ -446,7 +524,7 @@
     toast: 'Toast menu item export, as CSV. Sets every Toast price, from the button named BTL and the R365 item name, named exactly as the item, or linked on the Toast links tab.'
   };
   const onList = w => w.status === 'On list';
-  /** What can be wrong with a wine. `flag` shows on its row; every key is also a choice under Show. */
+  /** What can be wrong with a wine. `flag` shows on its row (left out where too many rows would have it); every key is also a choice under Show. */
   const PROBLEMS = [
     { key: 'incomplete', label: 'Missing name, section or price', test: w => onList(w) && (!w.name || !w.section || w.price == null),
       flag: w => 'No ' + [!w.name && 'name', !w.section && 'section', w.price == null && 'price'].filter(Boolean).join(', no ') },
@@ -455,7 +533,7 @@
     { key: 'toast', label: 'Price differs from Toast', test: w => onList(w) && w.price != null && w.toastPrice != null && w.price !== w.toastPrice, flag: w => 'Toast has $' + w.toastPrice },
     { key: 'cost', label: 'Cost to check', test: w => !!w.costIssue && (onList(w) || w.count > 0), flag: w => w.costIssue,
       hint: 'The invoice import can mix up case and bottle. Correct a wrong cost in R365 and upload again, or press "Cost is right".' },
-    { key: 'nobutton', label: 'On the list, no Toast button', test: (w, up) => up.toast && onList(w) && w.toastPrice == null, flag: () => 'No Toast button',
+    { key: 'nobutton', label: 'On the list, no Toast button', test: (w, up) => up.toast && onList(w) && w.toastPrice == null,
       hint: 'If Toast names the wine differently, link it on the Toast links tab.' }
   ];
   const toOrder = w => (w.par && w.count != null && w.count < w.par && w.status !== 'Off list' ? Math.ceil(w.par - w.count) : 0);
@@ -490,7 +568,7 @@
         session: { email: '', isAdmin: false }, settings: { propertyAdmins: [], propertyUsers: [] },
         wines: [], sections: [], sectionsSaved: '', uploads: [],
         filter: 'on', arrange: 'name', search: '', limit: FIRST_ROWS, placed: [],
-        active: null, picked: {}, newItem: '', adding: false,
+        phone: PHONE.matches, active: null, picked: {}, lastBulk: null, newItem: '', adding: false,
         pending: {}, syncStatus: {}, syncErrors: {}, syncing: false,
         outline: [], outlineSaved: '[]', sectionsError: '', savingSections: false, keySeq: 0,
         links: { data: null, error: '', show: 'suggested', search: '', picks: {}, saving: false },
@@ -521,6 +599,7 @@
           { label: 'On the list', n: n.on, sub: 'of ' + plural(n.all, 'wine'), show: 'on' },
           { label: 'New, to set up', n: n.new, sub: 'added by uploads', show: 'new', warn: true },
           { label: 'Incomplete', n: n.incomplete, sub: 'no name, section or price', show: 'incomplete', warn: true },
+          { label: 'Cost to check', n: n.cost, sub: 'may be wrong in R365', show: 'cost', warn: true },
           { label: 'None in stock', n: n.out, sub: 'still on the list', show: 'out', warn: true },
           { label: 'Price differs from Toast', n: n.toast, sub: 'on the list', show: 'toast', warn: true }
         ];
@@ -546,7 +625,7 @@
           if (g.head) out.push({ id: 'h-' + g.id, head: g.head, n: items.length });
           items.slice(0, this.limit - n).forEach(i => {
             const w = this.current[i];
-            out.push({ id: i, w: w, flags: PROBLEMS.filter(p => p.test(w, this.uploaded)).map(p => p.flag(w)) });
+            out.push({ id: i, w: w, flags: PROBLEMS.filter(p => p.flag && p.test(w, this.uploaded)).map(p => p.flag(w)) });
           });
           n += items.length;
         });
@@ -555,7 +634,8 @@
       shownItems() { return [].concat(...this.placed.map(g => g.items)).filter(i => this.current[i]); },
       hiddenRows() { return Math.max(0, this.shownItems.length - this.limit); },
       pickedItems() { return this.shownItems.filter(i => this.picked[i]); },
-      allPicked() { return this.shownItems.length > 0 && this.pickedItems.length === this.shownItems.length; },
+      loadedItems() { return this.rows.filter(r => r.w).map(r => r.w.item); },
+      allPicked() { return this.loadedItems.length > 0 && this.loadedItems.every(i => this.picked[i]); },
       sectionCounts() { const n = {}; Object.values(this.current).filter(onList).forEach(w => { n[w.section] = (n[w.section] || 0) + 1; }); return n; },
       sectionsDirty() { return this.outlineText() !== this.outlineSaved; },
       /** Wines for the Toast links tab. A link whose button is gone is listed under Linked. */
@@ -583,6 +663,11 @@
     },
     mounted() {
       this.loadBootstrap();
+      const mark = () => document.body.classList.toggle('phone', PHONE.matches); // the .phone styles
+      mark();
+      PHONE.addEventListener('change', e => { mark(); this.phone = e.matches; this.active = null; this.picked = {}; });
+      // A phone may drop a page in the background, so save as soon as it is left.
+      document.addEventListener('visibilitychange', () => { if (document.hidden && this.pendingCount) this.syncPending(false); });
       setInterval(() => { if (this.pendingCount && !this.syncing) this.syncPending(false); }, SYNC_SECONDS * 1000);
       window.addEventListener('beforeunload', e => { if (this.unsaved) { e.preventDefault(); e.returnValue = ''; } });
       window.addEventListener('keydown', e => { if (e.key === 'Escape' && this.settingsDraft) this.closeSettings(); });
@@ -640,7 +725,7 @@
           if (p !== this.activeProperty) return; // another property was picked meanwhile
           this.wines = d.wines; this.sections = d.sections; this.sectionsSaved = d.sectionsSaved;
           this.uploads = d.uploads; this.session = d.session; this.settings = d.settings;
-          this.pending = {}; this.syncStatus = {}; this.syncErrors = {}; this.picked = {}; this.active = null;
+          this.pending = {}; this.syncStatus = {}; this.syncErrors = {}; this.picked = {}; this.lastBulk = null; this.active = null;
           this.resetOutline();
           this.links.data = null; this.links.picks = {};
           if (!this.loaded && !d.wines.some(onList)) this.filter = d.wines.some(w => w.status === 'New') ? 'new' : 'all';
@@ -675,20 +760,38 @@
       focusField(item, field) {
         this.active = item;
         this.$nextTick(() => {
-          const row = Array.from(document.querySelectorAll('tr.wine-row')).filter(r => r.dataset.item === item)[0];
-          const el = row && row.querySelector('td[data-f="' + field + '"] input, td[data-f="' + field + '"] select');
+          const row = Array.from(document.querySelectorAll('.wine-row')).filter(r => r.dataset.item === item)[0];
+          const el = row && row.querySelector('[data-f="' + field + '"] input, [data-f="' + field + '"] select');
           if (el) { el.focus(); if (el.select) el.select(); }
+        });
+      },
+      openPhoneRow(item) { if (this.active) this.closePhoneRow(); this.active = item; },
+      /** On a phone a wine is saved as soon as it is closed. The tap already left the field, so its edit is queued. */
+      closePhoneRow() { this.active = null; this.syncPending(false); },
+      nextPhoneRow(item) {
+        const next = this.loadedItems[this.loadedItems.indexOf(item) + 1];
+        this.closePhoneRow();
+        if (!next) return;
+        this.active = next;
+        this.$nextTick(() => {
+          const row = Array.from(document.querySelectorAll('.wine-row')).filter(r => r.dataset.item === next)[0];
+          if (row) row.scrollIntoView({ block: 'center' });
         });
       },
       rowKey(item, e) {
         if (this.active !== item || e.target.type === 'checkbox') return;
-        if (e.key === 'Escape') { e.target.blur(); this.active = null; }
+        if (e.key === 'Escape') {
+          const cell = e.target.closest('[data-f]');
+          // Put the old value back first, so that leaving the field has nothing to save.
+          if (cell && e.target.tagName === 'INPUT') { const v = this.current[item][cell.dataset.f]; e.target.value = v == null ? '' : v; }
+          e.target.blur(); this.active = null;
+        }
         if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') {
           e.preventDefault();
           e.target.blur(); // saves the field
-          const list = this.rows.filter(r => r.w).map(r => r.w.item);
+          const list = this.loadedItems;
           const next = list[list.indexOf(item) + (e.shiftKey ? -1 : 1)];
-          if (next) this.focusField(next, e.target.closest('td').dataset.f); else this.active = null;
+          if (next) this.focusField(next, e.target.closest('[data-f]').dataset.f); else this.active = null;
         }
       },
       edit(item, field, value, input) {
@@ -709,17 +812,33 @@
         if (Object.keys(p).length) { this.pending[item] = p; if (this.syncStatus[item] !== 'syncing') this.syncStatus[item] = 'pending'; }
         else { delete this.pending[item]; delete this.syncStatus[item]; }
       },
-      pickAll(on) { const p = {}; if (on) this.shownItems.forEach(i => { p[i] = true; }); this.picked = p; },
+      pickAll(on) { const p = {}; if (on) this.loadedItems.forEach(i => { p[i] = true; }); this.picked = p; },
+      pickEvery() { const p = {}; this.shownItems.forEach(i => { p[i] = true; }); this.picked = p; },
       bulkEdit(field, e) {
         const value = e.target.value;
         e.target.value = '';
-        if (value) this.pickedItems.forEach(i => this.edit(i, field, value));
+        if (value) this.applyBulk(field, this.pickedItems.map(i => ({ item: i, to: value })), field === 'status' ? 'the status to ' + value : 'the section to ' + this.paths[value]);
       },
       bulkToastPrice() {
-        const list = this.pickedItems.filter(i => this.current[i].toastPrice != null);
-        list.forEach(i => this.edit(i, 'price', this.current[i].toastPrice));
-        const without = this.pickedItems.length - list.length;
-        if (without) this.toast(plural(without, 'wine') + ' without a Toast price left as is.');
+        const list = this.pickedItems.filter(i => this.current[i].toastPrice != null), without = this.pickedItems.length - list.length;
+        this.applyBulk('price', list.map(i => ({ item: i, to: this.current[i].toastPrice })), 'the menu price to the Toast price',
+          without ? plural(without, 'wine') + ' without a Toast price will be left as is.' : '');
+      },
+      /** Change one field of many wines: ask first, and remember the old values for Undo. */
+      applyBulk(field, list, what, note) {
+        const changes = list.map(c => Object.assign({ from: this.current[c.item][field] }, c)).filter(c => c.from !== c.to);
+        if (!changes.length) { this.toast('Nothing to change.' + (note ? ' ' + note : '')); return; }
+        if (!confirm('Set ' + what + ' for ' + plural(changes.length, 'wine') + '?' + (note ? ' ' + note : ''))) return;
+        changes.forEach(c => this.edit(c.item, field, c.to));
+        this.lastBulk = { field: field, changes: changes, text: 'Set ' + what + ' for ' + plural(changes.length, 'wine') + '.' };
+      },
+      /** Put the old values back, except where a wine was changed again since. */
+      undoBulk() {
+        const b = this.lastBulk, back = b.changes.filter(c => this.current[c.item] && this.current[c.item][b.field] === c.to);
+        back.forEach(c => this.edit(c.item, b.field, c.from));
+        this.lastBulk = null;
+        const kept = b.changes.length - back.length;
+        this.toast(plural(back.length, 'wine') + ' put back.' + (kept ? ' ' + plural(kept, 'wine') + ' changed since or deleted, left as is.' : ''));
       },
       async deletePicked() {
         const items = this.pickedItems;
@@ -823,6 +942,7 @@
           this.sections = r.sections; this.sectionsSaved = r.sectionsSaved;
           const known = {}; r.sections.forEach(s => { known[s.id] = true; });
           this.wines.forEach(w => { if (!known[w.section]) w.section = ''; });
+          this.lastBulk = null; // it may point to a section that is gone
           this.resetOutline();
           this.toast('Sections saved.');
         } catch (err) { this.sectionsError = err.message; }

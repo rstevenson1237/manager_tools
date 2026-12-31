@@ -77,7 +77,8 @@ window.google = { script: {
   }
 } };`;
 
-let html = read('Index.html');
+// Code.gs adds this tag when the app is served; without it a phone shows the desktop page.
+let html = read('Index.html').replace('<meta charset="utf-8">', '$&\n  <meta name="viewport" content="width=device-width, initial-scale=1">');
 const vue = opt('--vue');
 const vueTag = '<script src="https://cdn.jsdelivr.net/npm/vue@3.4.31/dist/vue.global.prod.js"></script>';
 if (html.indexOf(vueTag) === -1) throw new Error('Vue script tag not found.');
