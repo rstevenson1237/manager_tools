@@ -57,7 +57,7 @@ const WINE_COLUMNS = [
 ];
 
 /** Heading levels, as in the printed list's outline. */
-const SECTION_LEVELS = { 1: 'Style', 2: 'Country', 3: 'Region', 4: 'Appellation' };
+const SECTION_LEVELS = { 1: 'Style', 2: 'Country', 3: 'Region', 4: 'Appellation', 5: 'Sub-appellation' };
 const SECTION_COLUMNS = [
   { field: 'id',      header: 'Section ID', type: 'text' },
   { field: 'level',   header: 'Level',      type: 'number' },
@@ -230,6 +230,60 @@ function cleanSections_(list, onFile, newId) {
     used[id] = true;
     return { id: id, level: level, title: title, subtext: wlText_(s.subtext), newPage: wlFlag_(s.newPage), hidden: wlFlag_(s.hidden) };
   });
+}
+
+/* ================================================================ the printed list */
+
+/** How wines are ordered within a section. The first is used until an administrator picks another. */
+const WL_PRINT_ORDERS = ['name', 'price', 'bin'];
+
+/**
+ * The list as it prints: { items, left }.
+ *   items  headings { h: level, t: title, s: subtext, page: starts a new page }
+ *          and wines { n: name and vintage, b: bin, p: price }, top to bottom
+ *   left   wines on the list that do not print: { noName, noSection, hidden: [item names] }
+ * Only wines with status On list print. A section with no wine in it or under
+ * it is left out, and so is a hidden one with everything under it. A new page
+ * asked for by a section that is left out starts at the next one that prints.
+ */
+function wlPrintList_(sections, wines, order) {
+  const items = [], left = { noName: [], noSection: [], hidden: [] }, by = {}, rows = [];
+  const byName = function (a, b) { return a.name.localeCompare(b.name, undefined, { numeric: true }) || a.vintage.localeCompare(b.vintage); };
+  const compare = {
+    name: byName,
+    price: function (a, b) { return (a.price == null) - (b.price == null) || a.price - b.price || byName(a, b); },
+    bin: function (a, b) { return !a.bin - !b.bin || a.bin.localeCompare(b.bin, undefined, { numeric: true }) || byName(a, b); }
+  }[order] || byName;
+
+  sections.forEach(function (s, i) {
+    let end = i + 1;
+    while (end < sections.length && sections[end].level > s.level) end++;
+    rows.push({ s: s, end: end, hidden: s.hidden });
+    by[s.id] = { row: rows[i], wines: [] };
+  });
+  rows.forEach(function (r, i) { if (r.hidden) for (let j = i + 1; j < r.end; j++) rows[j].hidden = true; });
+
+  wines.filter(function (w) { return w.status === WL_STATUS_ON; }).forEach(function (w) {
+    if (!w.name) left.noName.push(w.item);
+    else if (!by[w.section]) left.noSection.push(w.item);
+    else if (by[w.section].row.hidden) left.hidden.push(w.item);
+    else by[w.section].wines.push(w);
+  });
+
+  let page = false;
+  rows.forEach(function (r, i) {
+    page = page || (r.s.newPage && !r.hidden);
+    let any = false;
+    for (let j = i; j < r.end && !any; j++) any = by[rows[j].s.id].wines.length > 0;
+    if (!any) return;
+    items.push({ h: r.s.level, t: r.s.title, s: r.s.subtext, page: page });
+    page = false;
+    by[r.s.id].wines.sort(compare).forEach(function (w) {
+      const dated = !w.vintage || w.name.slice(-w.vintage.length) === w.vintage; // some names already end with it
+      items.push({ n: dated ? w.name : w.name + ' ' + w.vintage, b: w.bin, p: w.price });
+    });
+  });
+  return { items: items, left: left };
 }
 
 /* ================================================================ reading the reports */

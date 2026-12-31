@@ -159,6 +159,9 @@
     .lk-choice input{flex:none;margin:0;}
     .savebar{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 16px;display:flex;gap:10px;align-items:center;z-index:3;}
     .report-row{display:flex;flex-wrap:wrap;gap:4px 14px;justify-content:space-between;border-top:1px solid #F0F0EC;padding:8px 0;font-size:13px;}
+    .pr-frame{width:100%;height:85vh;border:1px solid var(--line);border-radius:12px;background:#D9DADD;}
+    .filebtn{font-weight:600;border:1px solid #C9CCD1;border-radius:8px;min-height:40px;padding:0 16px;display:flex;align-items:center;cursor:pointer;position:relative;}
+    .filebtn input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer;} .filebtn:hover{background:#F1F2EF;} .filebtn:focus-within{outline:2px solid var(--brand);} .filebtn.off{opacity:.5;}
     details summary{cursor:pointer;color:var(--brand);font-weight:600;font-size:13px;}
     details .names{font-size:12px;color:var(--muted);max-height:180px;overflow:auto;padding:6px 0 0;}
   </style>
@@ -368,7 +371,7 @@
                 <td v-if="session.isAdmin"><div class="sx-btns">
                   <button class="ghost small" @click="moveSection(i, -1)" :disabled="i === 0" :aria-label="'Move ' + s.title + ' up'">↑</button>
                   <button class="ghost small" @click="moveSection(i, 1)" :disabled="blockEnd(i) >= outline.length" :aria-label="'Move ' + s.title + ' down'">↓</button>
-                  <button class="ghost small" @click="addSection(i + 1, Math.min(4, s.level + 1))" :disabled="s.level === 4" :aria-label="'Add a section inside ' + s.title">Add inside</button>
+                  <button class="ghost small" @click="addSection(i + 1, Math.min(5, s.level + 1))" :disabled="s.level === 5" :aria-label="'Add a section inside ' + s.title">Add inside</button>
                   <button class="ghost small" @click="removeSection(i)" :aria-label="'Delete ' + s.title">×</button></div></td>
               </tr>
             </tbody>
@@ -428,6 +431,47 @@
             </div>
           </div>
         </template>
+      </template>
+
+      <!-- ============================== PRINT ============================== -->
+      <template v-if="loaded && view === 'print'">
+        <div class="row">
+          <div><h1>{{ activeProperty.name }} · Print</h1>
+            <div class="muted" style="margin-top:4px">The pages as they print. In the print window choose the paper size of the list and 100% scale, and turn headers and footers off.</div></div>
+          <div class="controls">
+            <div class="field"><label for="print-order">Order within a section</label><select id="print-order" v-model="pr.order" @change="changePrintOrder" :disabled="pr.busy">
+              <option value="name">Name</option><option value="price">Price</option><option value="bin">Bin number</option></select></div>
+            <button class="ghost" @click="loadPrint" :disabled="pr.busy">Refresh</button>
+            <button @click="printList" :disabled="pr.busy || !pr.result">Print or save as PDF</button>
+          </div>
+        </div>
+        <div v-if="pr.error" class="banner warn">{{ pr.error }}</div>
+        <div v-if="sectionsDirty" class="banner warn">Section changes that are not saved yet are not in these pages. <button class="link" @click="go('sections')">Open Sections</button></div>
+        <div v-if="Object.keys(syncErrors).length" class="banner warn">Some edits could not be saved, so these pages show the old values. <button class="link" @click="go('list')">Open the wine list</button></div>
+        <div v-if="pr.result && pr.result.missing.length" class="banner warn"><b>{{ pr.result.missing.length }} of {{ pr.result.fonts }} fonts of this design are not on this computer:</b> {{ pr.result.missing.join(', ') }}. Other fonts stand in for them. Print from a computer that has them, or activate them in Adobe Fonts and refresh.</div>
+        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));align-items:start">
+          <div class="card">
+            <h2 style="margin-bottom:8px">Before you print</h2>
+            <div v-if="pr.busy" class="muted"><span class="spin"></span>Laying out the pages…</div>
+            <ul v-else-if="pr.left" class="checks">
+              <li v-if="pr.result"><b class="good">✓</b><span>{{ pr.result.pages }} pages, {{ pr.result.wines }} wines</span></li>
+              <li v-else><b class="bad">!</b><span>Nothing to print yet. A wine prints when it is On list and has a name and a section.</span></li>
+              <li v-for="c in printChecks" :key="c.label"><b class="bad">!</b>
+                <details v-if="c.names"><summary>{{ c.label }}</summary><div class="names"><div v-for="n in c.names" :key="n">{{ n }}</div></div></details>
+                <button v-else class="link" @click="filter = c.show; go('list')">{{ c.label }}</button></li>
+            </ul>
+          </div>
+          <div class="card" style="display:flex;flex-direction:column;gap:10px">
+            <h2>Design</h2>
+            <div v-if="pr.setup">{{ pr.setup.design ? pr.setup.design.name : 'Plain, 8 × 13 inches' }}</div>
+            <div v-if="session.isAdmin" class="controls">
+              <label class="filebtn" :class="{ off: pr.busy }"><input type="file" accept=".json" :disabled="pr.busy" @change="uploadDesign($event.target.files[0]); $event.target.value = ''">Upload a design file</label>
+              <button v-if="pr.setup && pr.setup.design" class="ghost" @click="saveDesign('')" :disabled="pr.busy">Use the plain design</button>
+            </div>
+            <div class="muted">A design file holds the paper size, styles and artwork of one property. Fonts come from the computer you print from.</div>
+          </div>
+        </div>
+        <iframe ref="frame" class="pr-frame" title="Pages of the wine list" :style="{ visibility: pr.busy || pr.result ? 'visible' : 'hidden' }"></iframe>
       </template>
 
       <!-- ============================== UPLOAD ============================== -->
@@ -527,7 +571,7 @@
   const PHONE = window.matchMedia('(max-width: 700px), (max-height: 500px) and (pointer: coarse)');
   const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   const STATUSES = ['New', 'On list', 'Off list'];
-  const LEVELS = { 1: 'Style', 2: 'Country', 3: 'Region', 4: 'Appellation' };
+  const LEVELS = { 1: 'Style', 2: 'Country', 3: 'Region', 4: 'Appellation', 5: 'Sub-appellation' };
   const REPORT_ORDER = ['inventory', 'purchases', 'toast'];
   const REPORT_HELP = {
     inventory: 'R365 Variance Details, as CSV. Sets every count, the unit and the cost, and adds new wines.',
@@ -545,7 +589,8 @@
     { key: 'cost', label: 'Cost to check', test: w => !!w.costIssue && (onList(w) || w.count > 0), flag: w => w.costIssue,
       hint: 'The invoice import can mix up case and bottle. Correct a wrong cost in R365 and upload again, or press "Cost is right".' },
     { key: 'nobutton', label: 'On the list, no Toast button', test: (w, up) => up.toast && onList(w) && w.toastPrice == null,
-      hint: 'If Toast names the wine differently, link it on the Toast links tab.' }
+      hint: 'If Toast names the wine differently, link it on the Toast links tab.' },
+    { key: 'nobin', label: 'On the list, no bin number', test: w => onList(w) && !w.bin }
   ];
   const toOrder = w => (w.par && w.count != null && w.count < w.par && w.status !== 'Off list' ? Math.ceil(w.par - w.count) : 0);
   const FILTERS = [
@@ -647,6 +692,7 @@
         pending: {}, syncStatus: {}, syncErrors: {}, syncing: false,
         outline: [], outlineSaved: '[]', sectionsError: '', savingSections: false, keySeq: 0,
         links: { data: null, error: '', show: 'suggested', search: '', picks: {}, saving: false },
+        pr: { run: 0, setup: null, order: '', busy: false, error: '', result: null, left: null },
         ups: [], upSeq: 0, previewRun: 0, savingUploads: false,
         old: { link: '', preview: null, error: '', busy: false },
         settingsDraft: null, settingsError: '', newAdmin: '', newUser: '',
@@ -656,7 +702,7 @@
     },
     computed: {
       views() {
-        const v = [{ key: 'list', label: 'Wine list' }, { key: 'sections', label: 'Sections' }, { key: 'links', label: 'Toast links' }];
+        const v = [{ key: 'list', label: 'Wine list' }, { key: 'sections', label: 'Sections' }, { key: 'links', label: 'Toast links' }, { key: 'print', label: 'Print' }];
         return this.session.isAdmin ? v.concat({ key: 'upload', label: 'Upload' }) : v;
       },
       pendingCount() { return Object.keys(this.pending).length; },
@@ -731,6 +777,22 @@
       clearMatches() { return this.linkRows.filter(w => (this.links.data.suggestions[w.item] || [{}])[0].close); },
       pickedLinks() { return Object.keys(this.links.picks); },
       toastNames() { return Array.from(new Set(this.links.data.buttons.map(b => b.name))).sort((a, b) => a.localeCompare(b)); },
+      /** What to look at before printing: wines left out, by name, and printed ones to check, by filter. */
+      printChecks() {
+        const l = this.pr.left, r = this.pr.result, n = this.counts;
+        return [
+          { label: 'Left out, no name: ' + l.noName.length, names: l.noName },
+          { label: 'Left out, no section: ' + l.noSection.length, names: l.noSection },
+          { label: 'Left out, in a hidden section: ' + l.hidden.length, names: l.hidden },
+          { label: 'Too long for one line: ' + (r ? r.long.length : 0), names: r ? r.long : [] },
+          { label: 'Do not fit on a page: ' + (r ? r.cut.length : 0), names: r ? r.cut : [] }
+        ].filter(c => c.names.length).concat([
+          { label: 'Missing name, section or price: ' + n.incomplete, show: 'incomplete', n: n.incomplete },
+          { label: 'No bin number: ' + n.nobin, show: 'nobin', n: n.nobin },
+          { label: 'Price differs from Toast: ' + n.toast, show: 'toast', n: n.toast },
+          { label: 'None in stock: ' + n.out, show: 'out', n: n.out }
+        ].filter(c => c.n));
+      },
       readyUploads() { return this.ups.filter(u => u.preview && !u.error); },
       /** Marked on the tab. The wine list saves itself, so only its failures count there. */
       unsavedTabs() { return { list: Object.keys(this.syncErrors).length > 0, sections: this.sectionsDirty, links: this.pickedLinks.length > 0 }; },
@@ -796,9 +858,10 @@
         this.loaded = false; this.view = 'list'; this.filter = 'on'; this.search = ''; this.ups = []; this.previewRun++;
         this.links = { data: null, error: '', show: 'suggested', search: '', picks: {}, saving: false };
         this.old = { link: '', preview: null, error: '', busy: false };
+        this.pr = { run: this.pr.run + 1, setup: null, order: '', busy: false, error: '', result: null, left: null };
         this.loadData(true);
       },
-      go(view) { this.view = view; this.active = null; if (view === 'list') this.place(); if (view === 'links' && !this.links.data) this.loadLinks(); },
+      go(view) { this.view = view; this.active = null; if (view === 'list') this.place(); if (view === 'links' && !this.links.data) this.loadLinks(); if (view === 'print') this.loadPrint(); },
       async loadData(force) {
         if (this.unsaved && !force && !confirm('Some changes are not saved yet. Refreshing now loses them. Refresh anyway?')) return;
         const p = this.activeProperty;
@@ -990,6 +1053,49 @@
         this.syncing = false;
         const errors = list.filter(e => this.syncStatus[e.item] === 'error');
         if (errors.length) this.toast(plural(errors.length, 'wine') + ' could not be saved: ' + this.syncErrors[errors[0].item], 'error');
+      },
+
+      /* ---------- print ---------- */
+      /** Fetch the saved list and lay it out in the frame, which runs PrintPage.html. */
+      async loadPrint() {
+        const p = this.activeProperty, pr = this.pr, run = ++pr.run;
+        const left = () => pr !== this.pr || run !== pr.run || this.view !== 'print'; // the tab or the property was changed meanwhile
+        pr.busy = true; pr.error = ''; pr.result = null; pr.left = null;
+        try {
+          while (this.syncing) await new Promise(r => setTimeout(r, 100));
+          if (this.pendingCount) await this.syncPending(true);
+          const [setup, list] = await Promise.all([pr.setup || gas('getPrintSetup', p.id), gas('getPrintList', p.id, pr.order)]);
+          if (left()) return;
+          pr.setup = Vue.markRaw(setup); pr.order = list.order;
+          const frame = this.$refs.frame;
+          let result = null;
+          if (list.items.length) {
+            if (!frame.contentWindow.layOut) await new Promise(r => { frame.onload = r; frame.srcdoc = setup.page; });
+            if (left()) return;
+            result = await frame.contentWindow.layOut(setup.design, list.items, p.name);
+            if (left()) return;
+          }
+          pr.result = result; pr.left = list.left;
+        } catch (err) { if (!left()) pr.error = err.message; }
+        if (!left()) pr.busy = false;
+      },
+      printList() { const w = this.$refs.frame.contentWindow; w.focus(); w.print(); },
+      changePrintOrder() {
+        if (this.session.isAdmin) gas('savePrintOrder', this.activeProperty.id, this.pr.order).catch(err => this.toast('The order could not be kept: ' + err.message, 'error'));
+        this.loadPrint();
+      },
+      async uploadDesign(file) { if (file) this.saveDesign(await readText(file)); },
+      async saveDesign(text) {
+        if (!text && !confirm('Remove this design? To use it again, you need its design file.')) return;
+        const pr = this.pr;
+        pr.busy = true; pr.error = '';
+        try {
+          const design = await gas('savePrintDesign', this.activeProperty.id, text || '');
+          if (pr !== this.pr) return;
+          pr.setup = Vue.markRaw(Object.assign({}, pr.setup, { design: design }));
+          this.toast('Design saved.');
+          if (this.view === 'print') this.loadPrint(); else pr.busy = false;
+        } catch (err) { pr.error = err.message; pr.busy = false; }
       },
 
       /* ---------- sections ---------- */

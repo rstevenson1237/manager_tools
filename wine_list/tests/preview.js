@@ -23,7 +23,7 @@ if (!out) { console.error('usage: node preview.js <out.html> [--vue file] [--use
 const opt = name => { const i = args.indexOf(name); return i === -1 ? null : args[i + 1]; };
 const all = name => args.reduce((list, a, i) => (a === name ? list.concat(args[i + 1]) : list), []);
 
-const GS = ['WineRules.gs', 'Code.gs', 'Import.gs'];
+const GS = ['WineRules.gs', 'Code.gs', 'Import.gs', 'Print.gs'];
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const noScriptEnd = s => s.replace(/<\/script/gi, '<\\/script');
 const ADMIN = 'robert.stevenson@atlasrestaurantgroup.com';
@@ -36,6 +36,7 @@ const backendSrc = GS.map(read).join('\n;\n');
 const names = Array.from(new Set((backendSrc.match(/^function ([A-Za-z0-9_]+)/gm) || []).map(m => m.slice(9))));
 const backend = `
 GasMock.installGasMock(window, { user: ${JSON.stringify(opt('--user') || ADMIN)} });
+window.HtmlService = { createHtmlOutputFromFile: function () { return { getContent: function () { return ${JSON.stringify(read('PrintPage.html'))}; } }; } };
 window.__backend = (function () {
 ${backendSrc}
 ;

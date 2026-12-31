@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<!--
+  The printed wine list. Print.gs hands this page to the Print tab, which shows
+  it in a frame of its own, so its styles and the app's never meet, and calls
+  layOut(design, items, property). See "The design file" in README.md.
+  Apps Script cuts a template literal at two slashes, so none here may hold any.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  *{box-sizing:border-box;}
+  body{margin:0;background:#D9DADD;}
+  #pages{display:flex;flex-wrap:wrap;gap:18px;justify-content:center;padding:18px;}
+  .page{background:#fff;color:#000;position:relative;overflow:hidden;flex:none;font-kerning:normal;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+  .body{position:absolute;overflow:hidden;}
+  .el{position:absolute;margin:0;white-space:pre-line;}
+  .wine{display:flex;white-space:nowrap;}
+  .wine .n{flex:1;min-width:0;}
+  .wine .p{padding-left:10pt;}
+  .body>:first-child,.col>:first-child{margin-top:0!important;}
+  .cols{position:relative;}
+  .col{position:absolute;top:0;bottom:0;overflow:hidden;}
+  .row{display:flex;white-space:nowrap;}
+  .row .n{flex:1;}
+  .row.dots .n{flex:none;}
+  .row .d{flex:1;overflow:hidden;letter-spacing:.5pt;}
+  @media print{
+    body{background:none;}
+    #pages{display:block;padding:0;zoom:1!important;}
+    .page{break-after:page;}
+    .page:last-child{break-after:auto;}
+  }
+</style>
+<style id="design"></style>
+</head>
+<body>
+<main id="pages"></main>
+<script>
+  /** For a property without a design of its own. Sizes are in points, 72 to the inch. */
+  const PLAIN = {
+    name: 'Plain', paper: { width: 576, height: 936 }, money: '1,025',
+    css: '.page{font:10pt/17pt Georgia,serif;}.body{top:54pt;height:822pt;width:468pt;}.even .body{left:36pt;}.odd .body{left:72pt;}' +
+      '.style{top:30pt;font-size:8pt;line-height:12pt;letter-spacing:.08em;text-transform:uppercase;}.even .style{left:36pt;}.odd .style{right:36pt;}' +
+      '.number{top:890pt;left:36pt;right:36pt;text-align:center;font-size:9pt;line-height:12pt;}' +
+      '.h1{font-size:22pt;line-height:30pt;text-align:center;margin-top:calc(30pt*var(--gap));margin-bottom:10pt;}' +
+      '.h2{font-size:15pt;line-height:20pt;border-bottom:.75pt solid;margin-top:calc(26pt*var(--gap));margin-bottom:6pt;}' +
+      '.h3{font-size:12pt;line-height:16pt;font-weight:bold;margin-top:calc(18pt*var(--gap));margin-bottom:4pt;}' +
+      '.h4,.h5{font-size:9pt;line-height:12pt;letter-spacing:.06em;text-transform:uppercase;margin-top:calc(13pt*var(--gap));margin-bottom:4pt;}.h5{color:#444;}' +
+      '.h1+.h2,.h2+.h3,.h3+.h4,.h2+.h4,.h4+.h5{margin-top:calc(6pt*var(--gap));}.sub{font-size:9pt;font-style:italic;font-weight:normal;letter-spacing:0;text-transform:none;}' +
+      '.wine .b{width:34pt;font-size:8pt;}.title{position:static;font-size:20pt;line-height:40pt;text-align:center;}' +
+      '.r1{font-weight:bold;margin-top:calc(12pt*var(--gap));}.r2{margin-top:calc(6pt*var(--gap));}.r3{font-size:9pt;line-height:14pt;padding-left:12pt;}.r4{font-size:8pt;line-height:12pt;padding-left:24pt;}',
+    everyPage: [{ cls: 'style', text: '{style}', when: 'other' }, { cls: 'number', text: '{page}' }],
+    contents: { title: 'Wine List', ranges: false, numbers: [1, 2, 3] }
+  };
+
+  const root = document.getElementById('pages');
+  const make = (cls, text) => { const e = document.createElement('div'); e.className = cls; if (text != null) e.textContent = text; return e; };
+  const full = e => e.scrollHeight > e.clientHeight + 1;
+  let D, art = {}, missing = [];
+
+  /** A piece of a page: a picture, or text in which {page} and {style} are filled in. */
+  function piece(p, page, style) {
+    if (p.art) { const i = new Image(); i.className = 'el ' + (p.cls || ''); i.alt = ''; i.src = art[p.art] || ''; return i; }
+    return make('el ' + (p.cls || ''), String(p.text || '').replace('{page}', page).replace('{style}', style || ''));
+  }
+  function newPage(no, gap) {
+    const p = make('page ' + (no % 2 ? 'odd' : 'even'));
+    p.style.width = D.paper.width + 'pt'; p.style.height = D.paper.height + 'pt';
+    p.style.setProperty('--gap', gap);
+    root.append(p);
+    return p;
+  }
+
+  function line(x, deeper) {
+    if (x.h) {
+      const e = make('h h' + x.h + (deeper ? ' parent' : ''));
+      if (x.h === 1 && D.headingArt) { const i = new Image(); i.alt = ''; i.src = art[D.headingArt] || ''; e.append(i); }
+      e.append(Object.assign(document.createElement('span'), { textContent: x.t }));
+      if (x.s) e.append(make('sub', x.s));
+      return e;
+    }
+    const e = make('wine');
+    e.append(make('b', x.b), make('n', x.n), make('p', x.p == null ? '' : D.money === '1025' ? String(x.p) : x.p.toLocaleString('en-US')));
+    return e;
+  }
+  /** Set a name that is too long for its line a little tighter. False when that is not enough. */
+  function fits(n) {
+    const wide = () => n.scrollWidth > n.clientWidth + 1;
+    if (!wide()) return true;
+    const css = getComputedStyle(n), size = parseFloat(css.fontSize);
+    for (let s = Math.round((parseFloat(css.letterSpacing) || 0) / size * 100) - 1; s >= -3 && wide(); s--) n.style.letterSpacing = s / 100 + 'em';
+    return !wide();
+  }
+
+  /** What must stay together on a page: headings with the first two wines under them, and the last two of a section. */
+  function groups(items) {
+    const out = [];
+    let i = 0;
+    while (i < items.length) {
+      const g = [], w = [];
+      while (i < items.length && items[i].h) g.push(items[i++]);
+      while (i < items.length && !items[i].h) w.push(items[i++]);
+      out.push(g.concat(w.splice(0, w.length <= 3 ? w.length : 2)));
+      while (w.length) out.push(w.splice(0, w.length === 2 ? 2 : 1));
+    }
+    return out;
+  }
+
+  /** Lay out one stretch of the list, which starts on a page of its own. The browser says when a page is full. */
+  function flow(stretch, first, gap, deeper) {
+    const pages = [], notes = { long: [], cut: [] };
+    let no = first - 1, body;
+    const next = () => { no++; const el = newPage(no, gap); body = make('body'); el.append(body); pages.push({ el, no, top: null }); };
+    next();
+    stretch.forEach(g => {
+      const put = () => g.map(x => { const e = line(x, deeper.has(x)); body.append(e); return e; });
+      let els = put();
+      if (full(body) && body.children.length > els.length) { els.forEach(e => e.remove()); next(); els = put(); }
+      if (full(body)) notes.cut.push(g[0].t || g[0].n);
+      const page = pages[pages.length - 1];
+      g.forEach((x, i) => {
+        x.at = no;
+        if (!page.top) page.top = x;
+        if (!x.h && !fits(els[i].querySelector('.n'))) notes.long.push(x.n);
+      });
+    });
+    return { pages, notes };
+  }
+
+  /** The contents pages. Page numbers are written into them later. */
+  function contents(entries, gap) {
+    const c = D.contents, pages = [];
+    let box, waiting = [];
+    const next = () => {
+      const el = newPage((D.front || []).length + pages.length + 1, gap), body = make('body contents' + (pages.length ? '' : ' first'));
+      el.append(body); pages.push(el);
+      if (pages.length === 1) { (c.head || []).forEach(p => el.append(piece(p))); if (c.title) body.append(make('el title', c.title)); }
+      box = body;
+      if (c.columns > 1) {
+        const cols = make('cols'); body.append(cols);
+        waiting = Array.from({ length: c.columns }, (v, i) => { const e = make('col c' + (i + 1)); cols.append(e); return e; });
+        box = waiting.shift();
+      }
+    };
+    const row = (e, i) => {
+      const r = make('row r' + e.h), n = make('n'), after = entries[i + 1];
+      n.append(Object.assign(document.createElement('span'), { textContent: e.t }));
+      r.append(n);
+      if (e.h === c.dots) { r.classList.add('dots'); r.append(make('d', '.'.repeat(160))); }
+      if ((c.numbers || [1, 2, 3]).includes(e.h) || (e.h === 1 && !(after && after.h > 1))) { e.el = make('g', '000'); r.append(e.el); }
+      return r;
+    };
+    next();
+    entries.forEach((e, i) => {
+      const r = row(e, i), after = entries[i + 1];
+      box.append(r);
+      // A style or country does not stand last in a column, away from what is in it.
+      const probe = after && after.h > e.h && e.h <= 2 ? box.appendChild(row(after, i + 1)) : null, over = full(box);
+      if (probe) { probe.remove(); after.el = null; }
+      if (over) { r.remove(); if (waiting.length) box = waiting.shift(); else next(); box.append(r); }
+    });
+    return pages;
+  }
+
+  /** One try at the whole list. `short` holds the styles that fit on one page: they get one line in the contents. */
+  function attempt(items, short) {
+    root.textContent = '';
+    const heads = items.filter(x => x.h), deeper = new Set(), front = (D.front || []).length, notes = { long: [], cut: [] };
+    items.forEach((x, i) => { if (x.h && items[i + 1] && items[i + 1].h > x.h) deeper.add(x); });
+    // A section with wines of its own may also have sections under it.
+    heads.forEach((x, i) => { if (heads[i + 1] && heads[i + 1].h > x.h) deeper.add(x); });
+    let toc = [], style = null;
+    if (D.contents) {
+      const entries = heads.filter(x => {
+        if (x.h === 1) style = x;
+        return x.h === 1 || (!short.has(style) && x.h <= (D.contents.levels || 3));
+      });
+      heads.forEach(x => { x.el = null; });
+      for (const gap of [1, .85, .7, .5, .35]) {
+        toc.forEach(p => p.remove());
+        toc = contents(entries, gap);
+        if (toc.length <= (D.contents.maxPages || 2)) break;
+      }
+    }
+    // Split where a section starts a new page. A smaller gap above headings is used when it saves a whole page.
+    let no = front + toc.length;
+    const pages = [], stretches = [];
+    groups(items).forEach(g => { if (!stretches.length || g[0].page) stretches.push([]); stretches[stretches.length - 1].push(g); });
+    stretches.forEach(s => {
+      let best = flow(s, no + 1, 1, deeper), gap = 1;
+      for (const g of [.9, .8, .7]) {
+        if (best.pages.length < 2) break;
+        const t = flow(s, no + 1, g, deeper);
+        t.pages.forEach(p => p.el.remove());
+        if (t.pages.length < best.pages.length) { gap = g; break; }
+      }
+      // Laid out last, so that every item's page number is that of the version kept.
+      best.pages.forEach(p => p.el.remove());
+      best = flow(s, no + 1, gap, deeper);
+      no += best.pages.length;
+      pages.push(...best.pages);
+      notes.long.push(...best.notes.long); notes.cut.push(...best.notes.cut);
+    });
+
+    // First and last page of every heading, then of the contents.
+    let open = [];
+    items.forEach(x => {
+      if (x.h) { open = open.filter(o => o.h < x.h); open.push(x); x.end = x.at; } else open.forEach(o => { o.end = x.at; });
+    });
+    heads.forEach(x => { if (x.el) x.el.textContent = D.contents.ranges && x.end > x.at ? x.at + '-' + x.end : x.at; });
+
+    const deco = (el, page, name, opening) => (D.everyPage || []).slice().reverse().forEach(p => {
+      if (!p.when || p.when === (opening ? 'opening' : 'other')) el.prepend(piece(p, page, name));
+    });
+    let current = '';
+    const styleAt = new Map();
+    items.forEach(x => { if (x.h === 1) current = x.t; styleAt.set(x, current); });
+    pages.forEach(p => deco(p.el, p.no, styleAt.get(p.top), p.top && p.top.h === 1));
+    if (D.contents && D.contents.everyPage) toc.forEach((el, i) => deco(el, front + i + 1, '', false));
+    const plain = (list, from) => (list || []).map((parts, i) => { const el = newPage(from + i, 1); parts.forEach(p => el.append(piece(p, from + i))); return el; });
+    root.prepend(...plain(D.front, 1));
+    plain(D.back, no + 1);
+
+    const one = new Set(heads.filter(x => x.h === 1 && x.at === x.end));
+    return { pages: no + (D.back || []).length, one, notes };
+  }
+
+  /** On screen only: shrink the pages when the frame is narrower than one. */
+  function zoom() { root.style.zoom = Math.min(1, document.documentElement.clientWidth / (D.paper.width * 96 / 72 + 36)); }
+  window.addEventListener('resize', () => { if (D) zoom(); });
+
+  /** Called by the Print tab. design: the property's, or null. Returns what the tab shows. */
+  async function layOut(design, items, property) {
+    if (D !== (design || PLAIN)) {
+      D = design || PLAIN;
+      document.getElementById('design').textContent = '@page{size:' + D.paper.width / 72 + 'in ' + D.paper.height / 72 + 'in;margin:0}\n' + D.css;
+      Object.values(art).forEach(u => URL.revokeObjectURL(u));
+      art = {};
+      for (const k of Object.keys(D.art || {})) {
+        const m = D.art[k].match(/^data:([^;]+);base64,(.*)$/);
+        art[k] = URL.createObjectURL(new Blob([Uint8Array.from(atob(m[2]), c => c.charCodeAt(0))], { type: m[1] }));
+      }
+      // A font face made only of local() loads only when this computer has the font.
+      missing = [];
+      for (const f of D.fonts || []) {
+        const found = await Promise.all(f.local.map(n => new FontFace('probe', 'local("' + n.replace(/["\\]/g, '') + '")').load().then(() => true, () => false)));
+        document.documentElement.classList.toggle('missing-' + f.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), !found.includes(true));
+        if (!found.includes(true)) missing.push(f.name);
+      }
+      await Promise.allSettled(Array.from(document.fonts).map(f => f.load()));
+    }
+    document.title = property + ' wine list';
+    root.style.zoom = 1;
+    // The first try finds the styles that fit on one page; the second uses that.
+    const list = items.map(x => Object.assign({}, x)), r = attempt(list, attempt(list, new Set()).one);
+    zoom();
+    await Promise.all(Array.from(document.images).map(i => i.decode().catch(() => {})));
+    return { pages: r.pages, wines: list.filter(x => !x.h).length, long: r.notes.long, cut: r.notes.cut, missing: missing, fonts: (D.fonts || []).length, design: D.name };
+  }
+</script>
+</body>
+</html>
