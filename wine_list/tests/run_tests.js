@@ -24,7 +24,8 @@ const same = (a, b, msg) => assert.strictEqual(JSON.stringify(a), JSON.stringify
 function app() {
   const ctx = vm.createContext({ console, Math, JSON, Date });
   mock.installGasMock(ctx, { user: ADMIN });
-  ['WineRules.gs', 'Code.gs', 'Import.gs'].forEach(f => vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx, { filename: f }));
+  ['WineRules.gs', 'Code.gs', 'Import.gs', 'Print.gs'].forEach(f => vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx, { filename: f }));
+  ctx.HtmlService = { createHtmlOutputFromFile: f => ({ getContent: () => fs.readFileSync(path.join(ROOT, f + '.html'), 'utf8') }) };
   ctx.id = ctx.addProperty('Sample Grill').id;
   ctx.otherId = ctx.addProperty('Harbor House').id;
   ctx.saveSettings(ctx.id, { propertyAdmins: ['gm@example.com'], propertyUsers: ['somm@example.com'] });
@@ -282,6 +283,64 @@ test('only a global admin can name a spreadsheet to read', () => {
   a.__setUser('gm@example.com');
   assert.throws(() => a.previewOldWorkbook(a.id, link), /Global administrator/);
   assert.throws(() => a.commitOldWorkbook(a.id, link), /Global administrator/);
+});
+
+console.log('Wine List: print');
+
+/** Print data from short rows: section [id, level, title, more], wine [item, section, name, more]. */
+function printed(a, sections, wines, order) {
+  return a.wlPrintList_(sections.map(s => S(s[1], s[2], Object.assign({ id: s[0] }, s[3]))),
+    wines.map(w => Object.assign({ item: w[0], section: w[1], name: w[2], status: 'On list', vintage: '', bin: '', price: 50 }, w[3])), order);
+}
+
+test('the printed list follows the outline and leaves out what is off, unnamed, unplaced, hidden or empty', () => {
+  const r = printed(app(), [['a', 1, 'Red'], ['b', 2, 'France', { subtext: 'mostly south', newPage: true }], ['c', 3, 'Empty'], ['d', 2, 'Spain', { hidden: true }], ['e', 3, 'Rioja'], ['f', 1, 'Dessert', { newPage: true }], ['g', 1, 'Port']],
+    [['1', 'b', 'Morgon', { vintage: '2022', bin: '12' }], ['2', 'b', 'Cahors 2020', { vintage: '2020', price: null }], ['3', 'b', 'Off', { status: 'Off list' }], ['4', 'e', 'In hidden'],
+      ['5', 'b', ''], ['6', '', 'Nowhere'], ['7', 'gone', 'Lost'], ['8', 'g', 'Tawny']]);
+  same(r.items, [{ h: 1, t: 'Red', s: '', page: false }, { h: 2, t: 'France', s: 'mostly south', page: true }, { n: 'Cahors 2020', b: '', p: null }, { n: 'Morgon 2022', b: '12', p: 50 },
+    { h: 1, t: 'Port', s: '', page: true }, { n: 'Tawny', b: '', p: 50 }]);
+  same(r.left, { noName: ['5'], noSection: ['6', '7'], hidden: ['4'] });
+});
+
+test('wines print by name, price or bin; blanks last, and numbers as numbers', () => {
+  const a = app(), names = order => printed(a, [['a', 1, 'Red']], [['1', 'a', 'B', { price: 90, bin: '9' }], ['2', 'a', 'A', { price: null, bin: '' }], ['3', 'a', 'C', { price: 40, bin: '100' }]], order).items.slice(1).map(x => x.n).join('');
+  same(['name', 'price', 'bin', 'other'].map(names), ['ABC', 'CBA', 'BCA', 'ABC']);
+});
+
+test('a design is kept whole in the workbook, replaced by a shorter one, and removed', () => {
+  const a = app(), sheet = () => a.getSpreadsheetForProperty_(a.id).getSheetByName('_Print Design');
+  const design = css => ({ format: 1, name: 'Sample', paper: { width: 576, height: 936 }, css, art: { x: 'data:image/png;base64,AAAA' }, money: '1025' });
+  assert.strictEqual(a.getPrintSetup(a.id).design, null);
+  assert.match(a.getPrintSetup(a.id).page, /function layOut/);
+  const long = design('=é "123" 😀 '.repeat(12000));
+  a.savePrintDesign(a.id, '\uFEFF' + JSON.stringify(long));
+  same(a.getPrintSetup(a.id).design.css, long.css);
+  assert.ok(sheet().isSheetHidden() && sheet().getLastRow() > 2 && sheet()._data().every(r => r[0].length < 50000));
+  a.savePrintDesign(a.id, JSON.stringify(design('.page{}')));
+  same([a.getPrintSetup(a.id).design.css, sheet().getLastRow()], ['.page{}', 1]);
+  [['nonsense', /not a print design/], ['{"format":2}', /not a print design/], [JSON.stringify(Object.assign(design(''), { paper: {} })), /paper size/],
+    [JSON.stringify(Object.assign(design(''), { art: { x: 'https://example.com/x.png' } })), /picture "x"/]].forEach(c => assert.throws(() => a.savePrintDesign(a.id, c[0]), c[1]));
+  same(a.getPrintSetup(a.id).design.css, '.page{}', 'a refused file changes nothing');
+  a.savePrintDesign(a.id, '');
+  same([a.getPrintSetup(a.id).design, sheet()], [null, null]);
+});
+
+test('anyone with access prints; only admins change the design and the order kept for the property', () => {
+  const a = app();
+  a.__setUser('gm@example.com');
+  assert.strictEqual(a.savePrintOrder(a.id, 'bin'), 'bin');
+  same(a.getSettings(a.id).propertyAdmins, ['gm@example.com'], 'the other settings stay');
+  a.__setUser('somm@example.com');
+  same([a.getPrintList(a.id).order, a.getPrintList(a.id, 'price').order, a.getPrintSetup(a.id).design], ['bin', 'price', null]);
+  [() => a.savePrintDesign(a.id, ''), () => a.savePrintOrder(a.id, 'name')].forEach(f => assert.throws(f, /administrator access required/i));
+  a.__setUser('other@example.com');
+  [() => a.getPrintSetup(a.id), () => a.getPrintList(a.id), () => a.savePrintDesign(a.id, ''), () => a.savePrintOrder(a.id, 'name')].forEach(f => assert.throws(f, /do not have access|Access denied/));
+});
+
+test('sections go five levels deep', () => {
+  const a = app();
+  same(a.sections([1, 2, 3, 4, 5].map(n => S(n, 'Level ' + n))).map(s => s.level), [1, 2, 3, 4, 5]);
+  assert.throws(() => a.sections([S(6, 'Too deep')]));
 });
 
 console.log('Wine List: access');
