@@ -26,7 +26,8 @@ One row is one wine, known by its **R365 item name**. When R365 keeps several
 vintages under one item, open the wine and choose **Add another vintage**. Each
 row has its own vintage, bin and price, and they share the item's cost and count. Click a row to edit it.
 Enter goes to the same field of the next wine, Tab to the next field. Esc
-cancels what is being typed and closes the row. Edits are saved every 20 seconds or with **Save now**. One that
+cancels what is being typed and closes the row. To choose a section, type any
+part of its path, such as `pauillac` or `red burg`. Edits are saved every 20 seconds or with **Save now**. One that
 fails stays marked, with the reason.
 
 **Status** decides whether a wine is on the printed list:
@@ -107,7 +108,8 @@ The limits are the `WL_` constants in `WineRules.gs`.
 Many Toast buttons word a wine differently than R365. The **Toast links** tab
 lists the wines without a Toast price and suggests up to three buttons for each,
 of the same bottle size and never of another vintage. Tick the right one, or
-search every button. A link is kept and followed by later uploads. It can be
+search every button. The menu price is shown beside them, and a button with the
+same price is marked. A link is kept and followed by later uploads. It can be
 removed, and nothing changes in Toast. Renaming the button in Toast to `BTL ` +
 the item name also works, and then no link is needed.
 
